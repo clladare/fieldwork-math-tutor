@@ -1,0 +1,59 @@
+.mast-inner {
+  justify-content: space-between;
+  gap: 12px;
+}
+#account-name {
+  margin-inline-start: auto;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}
+.desk-heading {
+  align-items: center;
+}
+.desk-heading h1 {
+  font-size: clamp(1.7rem, 4vw, 2.8rem);
+}
+#file-status,
+#auth-status {
+  color: var(--muted);
+}
+#file-status:empty,
+#auth-status:empty {
+  display: none;
+}
+#auth-status:not(:empty) {
+  margin-block: 10px;
+}
+.problem-card {
+  min-height: 108px;
+}
+.problem-content {
+  width: 100%;
+}
+.review-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(270px, 1fr);
+  gap: 16px;
+  align-items: start;
+  margin-top: 16px;
+}
+.review-layout .board-area {
+  height: clamp(260px, 46vh, 510px);
+}
+.review-privacy {
+  margin: 10px 2px 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+@media (max-width: 740px) {
+  .review-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .review-layout .board-area {
+    height: clamp(180px, 34vh, 350px);
+  }
+  .brand-type {
+    display: none;
+  }
+}
