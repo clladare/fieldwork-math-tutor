@@ -420,9 +420,6 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
       }
     };
   }
-  window.addEventListener('hashchange', () => {
-    if (hasInvite()) void acceptInvite();
-  });
   return {
     onLogin,
     publish,
