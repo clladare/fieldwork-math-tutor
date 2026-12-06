@@ -14,7 +14,7 @@ import { Progress, read, write } from './progress.js';
 import { $, fillIcons, showDialog, escapeHtml as esc, loadSdk, toast } from './ui.js';
 import { drawGeometry } from './geometry.js';
 import { QuestionTimer, bindQuestionTimer } from './timing.js';
-import { renderMarkup } from './markup.js';
+import { renderMarkup, createWhiteboardMarks } from './markup.js';
 import { renderTrends } from './trends.js';
 import { createRosterController } from './roster-view.js';
 import { askAboutStep, transcribeQuestion } from './discussion.js';
@@ -29,6 +29,7 @@ let user = null,
   ledger = new Progress(null),
   current,
   workBoard,
+  whiteboardMarks,
   answerBoard;
 let busy = false,
   restoring = false,
@@ -62,19 +63,45 @@ const bound = (n, max = MAX_LEVEL) => Math.min(max, Math.max(1, Math.round(Numbe
 const timer = new QuestionTimer();
 let timerBinding;
 let preferences = { timed: false, skills: {} };
+let viewSave;
 const discussion = createDiscussion({
   container: $('discussion'),
   getSheet: () => (user && current?.review ? current : null),
-  getWork: () =>
-    workBoard.hasInk()
-      ? { workImage: workBoard.toDataURL(), workEvidence: workBoard.reviewEvidence() }
-      : {},
+  getWork: discussionWork,
+  getLineTargets: () => whiteboardMarks?.lines() ?? [],
   persist: capture,
   ask: askAboutStep,
   transcribe: transcribeQuestion,
 });
 const askAboutMark = (annotation, index) =>
   discussion.open(markDiscussionTarget(annotation, index));
+async function discussionWork(target) {
+  const frame = current.reviewFrame ?? whiteboardMarks?.frame();
+  if (current.reviewImage && !frame) {
+    return {
+      workImage: current.reviewImage,
+      stepImage: target?.bounds ? await whiteboardMarks.cropSaved(target.bounds) : null,
+    };
+  }
+  if (!workBoard.hasInk()) return {};
+  const source = frame || workBoard.captureFrame();
+  const workImage = current.reviewImage || workBoard.toDataURL(source);
+  const result = { workImage, workEvidence: workBoard.reviewEvidence(source) };
+  if (frame && target?.bounds) {
+    const b = target.bounds;
+    const crop = workBoard.worldBounds(
+      {
+        left: Math.max(0, b.left - 10),
+        top: Math.max(0, b.top - 10),
+        right: Math.min(1000, b.right + 10),
+        bottom: Math.min(1000, b.bottom + 10),
+      },
+      frame
+    );
+    if (crop) result.stepImage = workBoard.toDataURL(crop);
+  }
+  return result;
+}
 const roster = createRosterController({
   getUser: () => user,
   getSummary: () => ledger.summary(),
@@ -140,11 +167,15 @@ function newDesk(grade, quiz = null, sequence = 0, previous = null) {
 function capture() {
   if (!user || !current || restoring) return;
   current.work = workBoard.serialize();
+  current.workView = workBoard.getView();
   current.answer = answerBoard.serialize();
   current.typed = $('typed').value;
   current.note = note;
   current.timing = timer.snapshot();
-  write(draftKey(), current, true);
+  if (!write(draftKey(), current, true) && current.reviewFrame && current.reviewImage) {
+    // A large sheet can regenerate its submitted image from the saved vectors and frame.
+    write(draftKey(), { ...current, reviewImage: null }, true);
+  }
 }
 function changeNote(label, title, text, step = '') {
   note = { label, title, text, step };
@@ -176,10 +207,49 @@ function resumeEditing() {
 }
 function setTool(tool) {
   workBoard.setTool(tool);
-  for (const id of ['pen', 'eraser']) {
-    $(id).classList.toggle('selected', tool === id);
-    $(id).setAttribute('aria-pressed', String(tool === id));
+  updateToolButtons();
+}
+function updateToolButtons() {
+  const readOnly = !!current?.review || busy;
+  for (const [id, tool] of [
+    ['pen', 'pen'],
+    ['eraser', 'eraser'],
+    ['pan', 'hand'],
+  ]) {
+    const selected = (readOnly ? 'hand' : workBoard.tool) === tool;
+    $(id).disabled = readOnly && tool !== 'hand';
+    $(id).classList.toggle('selected', selected);
+    $(id).setAttribute('aria-pressed', String(selected));
   }
+  for (const button of document.querySelectorAll('.swatch')) button.disabled = readOnly;
+}
+function onBoardView(board) {
+  const { x, y, zoom } = board.getView();
+  $('zoom-percent').textContent = zoom < 0.01 ? '<1%' : Math.round(zoom * 100) + '%';
+  const spacing = 17 * zoom * 2 ** Math.max(0, Math.ceil(Math.log2(0.55 / zoom)));
+  const area = $('work-area');
+  area.style.backgroundSize = spacing + 'px ' + spacing + 'px';
+  area.style.backgroundPosition = ((-x * zoom) % spacing) + 'px ' + ((-y * zoom) % spacing) + 'px';
+  whiteboardMarks?.refresh();
+  clearTimeout(viewSave);
+  if (!restoring && current && user) viewSave = setTimeout(capture, 180);
+}
+function renderBoardReview(sheet) {
+  const review = sheet?.review;
+  if (review && !sheet.reviewImage && workBoard.hasInk()) {
+    sheet.reviewFrame ??= workBoard.captureFrame();
+    sheet.reviewImage = workBoard.toDataURL(sheet.reviewFrame);
+  }
+  renderMarkup(
+    $('review-markup'),
+    review ? sheet.reviewImage : null,
+    review?.annotations,
+    askAboutMark,
+    {
+      whiteboard: whiteboardMarks,
+      frame: sheet?.reviewFrame,
+    }
+  );
 }
 function answerMode(mode) {
   current.answerMode = mode;
@@ -255,7 +325,8 @@ function render() {
       : 'View quiz details'
     : 'Take the placement quiz';
   $('hint').hidden = !!q || reviewed;
-  $('view-marks').hidden = !current.review?.annotations?.length;
+  $('view-marks').hidden =
+    !reviewed || (!workBoard.hasInk() && !current.review?.annotations?.length);
   $('mark-previous').hidden = !reviewed || !workBoard.hasInk();
   $('mark-previous').disabled = busy;
   $('mark-previous').querySelector('span').textContent =
@@ -282,7 +353,9 @@ function render() {
         : busy
           ? 'Your tutor is reading your work.'
           : 'Put only your final result in this box.';
-  $('work-canvas').style.pointerEvents = frozen ? 'none' : '';
+  workBoard.setReadOnly(frozen);
+  updateToolButtons();
+  $('fullscreen-ask').hidden = !reviewed || !expanded;
   $('answer-canvas').style.pointerEvents = frozen ? 'none' : '';
   $('typed').readOnly = frozen;
   for (const id of ['draw-mode', 'type-mode', 'quiz-nav', 'practice-nav', 'quiz-tile', 'account'])
@@ -300,7 +373,7 @@ function installDesk(d, requestIntro = false) {
   if (d.awaitingRetry) timer.setPaused('review', true);
   $('typed').value = d.typed ?? '';
   answerMode(d.answerMode ?? 'draw');
-  workBoard.restore(d.work ?? []);
+  workBoard.restore(d.work ?? [], d.workView);
   answerBoard.restore(d.answer ?? []);
   const n =
     d.note ??
@@ -314,7 +387,7 @@ function installDesk(d, requestIntro = false) {
         }
       : welcome);
   changeNote(n.label, n.title, n.text, n.step);
-  renderMarkup($('review-markup'), d.reviewImage, d.review?.annotations, askAboutMark);
+  renderBoardReview(d);
   restoring = false;
   render();
   capture();
@@ -362,7 +435,7 @@ function displayReview(result) {
   current.review = result;
   const title = result.correct ? 'That’s correct.' : 'Let’s revisit that.';
   const transcript = result.answerRead ? 'I read your answer as “' + result.answerRead + '”. ' : '';
-  renderMarkup($('review-markup'), current.reviewImage, result.annotations, askAboutMark);
+  renderBoardReview(current);
   changeNote('OpenAI review', title, transcript + result.feedback, result.nextStep);
 }
 function submitFeedback(result) {
@@ -435,18 +508,20 @@ async function checkWork() {
   try {
     const problem = current.problem;
     const hasWork = workBoard.hasInk();
-    const workImage = hasWork ? workBoard.toDataURL() : null;
+    const frame = hasWork ? workBoard.captureFrame() : null;
+    const workImage = hasWork ? workBoard.toDataURL(frame) : null;
     const result = await reviewWork({
       problem,
       mode: current.mode,
       typedAnswer: typed,
       workImage,
-      workEvidence: hasWork ? workBoard.reviewEvidence() : null,
+      workEvidence: hasWork ? workBoard.reviewEvidence(frame) : null,
       hasWork,
       hasAnswer: drawing,
       answerImage: drawing ? answerBoard.toDataURL() : null,
     });
-    current.reviewImage = result.correct !== null && result.annotations?.length ? workImage : null;
+    current.reviewImage = result.correct !== null ? workImage : null;
+    current.reviewFrame = result.correct !== null ? frame : null;
     busy = false;
     submitFeedback(result);
   } catch (error) {
@@ -583,6 +658,7 @@ function progressDialog() {
   $('close-progress').onclick = () => $('dialog').close();
 }
 function useProfile(profile) {
+  if (expanded) expandBoard();
   capture();
   discussion.reset();
   ledger.active = false;
@@ -605,7 +681,7 @@ function useProfile(profile) {
     current = null;
     requestNumber++;
     timer.reset(null, false);
-    renderMarkup($('review-markup'), null, []);
+    renderBoardReview(null);
     $('note-text').textContent = '';
     $('note-step').textContent = '';
     restoring = false;
@@ -716,27 +792,66 @@ function openAccount() {
   prepare();
 }
 function expandBoard() {
+  const card = $('board-card');
+  const question = $('problem-card');
   expanded = !expanded;
   document.body.classList.toggle('board-open', expanded);
-  $('board-card').classList.toggle('expanded', expanded);
+  card.classList.toggle('expanded', expanded);
+  if (expanded) {
+    lastFocus = document.activeElement;
+    card.prepend(question);
+    $('board-discussion-slot').append($('discussion'));
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+  } else {
+    card.before(question);
+    $('desk-discussion-slot').append($('discussion'));
+    card.removeAttribute('role');
+    card.removeAttribute('aria-modal');
+  }
+  $('fullscreen-ask').hidden = !expanded || !current?.review;
+  for (const element of document.querySelectorAll(
+    '.masthead, .desk-heading, .practice-settings, .rail, #review-markup, .answer-card'
+  ))
+    element.inert = expanded;
   $('expand').setAttribute('aria-label', expanded ? 'Reduce whiteboard' : 'Expand whiteboard');
+  $('expand').setAttribute('aria-expanded', String(expanded));
   $('expand').title = expanded ? 'Reduce whiteboard' : 'Expand whiteboard';
   $('expand').firstElementChild.dataset.icon = expanded ? 'shrink' : 'expand';
   fillIcons($('expand'));
   workBoard.resize();
+  if (current?.review) {
+    const selected = whiteboardMarks.keepSelectionVisible();
+    if (!selected && !expanded && workBoard.hasInk()) workBoard.fitToInk();
+  }
   if (expanded) {
-    lastFocus = document.activeElement;
-    $('expand').focus();
-  } else lastFocus?.focus();
+    $('expand').focus({ preventScroll: true });
+  } else (lastFocus?.isConnected ? lastFocus : $('expand')).focus({ preventScroll: true });
 }
 fillIcons();
 drawGeometry($('geometry'));
 drawGeometry($('welcome-geometry'));
-workBoard = new InkBoard($('work-canvas'), { onChange: onInk });
+workBoard = new InkBoard($('work-canvas'), {
+  navigable: true,
+  onChange: onInk,
+  onViewChange: onBoardView,
+});
+whiteboardMarks = createWhiteboardMarks({
+  area: $('work-area'),
+  board: workBoard,
+  onAsk: askAboutMark,
+  onAskLine: (target) => discussion.open(target),
+  onLinesChange: () => discussion.refreshTargets(),
+});
 answerBoard = new InkBoard($('answer-canvas'), { onChange: onInk });
 workBoard.setColor('#263e34');
 answerBoard.setColor('#263e34');
 $('expand').onclick = expandBoard;
+$('pan').onclick = () => setTool('hand');
+$('zoom-in').onclick = () => workBoard.zoomBy(1.25);
+$('zoom-out').onclick = () => workBoard.zoomBy(1 / 1.25);
+$('fit-work').onclick = () => workBoard.fitToInk();
+$('fullscreen-ask').onclick = () => discussion.open();
 $('pen').onclick = () => setTool('pen');
 $('eraser').onclick = () => setTool('eraser');
 for (const swatch of document.querySelectorAll('.swatch'))
@@ -777,7 +892,8 @@ $('retry').onclick = () => {
   discussion.reset();
   current.review = null;
   current.reviewImage = null;
-  renderMarkup($('review-markup'), null, []);
+  current.reviewFrame = null;
+  renderBoardReview(null);
   changeNote('Practice revision', 'Try that step again.', current.problem.hint);
   render();
   capture();
@@ -824,18 +940,16 @@ $('quiz-tile').onclick = startQuizDialog;
 $('progress-nav').onclick = progressDialog;
 $('admin-nav').onclick = () => roster.showAdmin();
 function showMarks() {
-  const target = $('review-markup');
-  if (target.hidden) return;
-  target.tabIndex = -1;
-  target.focus({ preventScroll: true });
-  target.scrollIntoView({ block: 'center' });
+  $('board-card').scrollIntoView({ block: 'center' });
+  whiteboardMarks.focusFirst();
 }
 $('view-marks').onclick = showMarks;
 $('mark-previous').onclick = async () => {
   if (!user || busy || !current.review || !workBoard.hasInk()) return;
   const sheet = current;
   const previous = sheet.review;
-  const workImage = workBoard.toDataURL();
+  const frame = workBoard.captureFrame();
+  const workImage = workBoard.toDataURL(frame);
   // This action rechecks the steps leading to the already recorded final answer.
   const submitted = sheet.answerMode === 'type' ? $('typed').value : previous.answerRead;
   const drawn = !submitted && answerBoard.hasInk();
@@ -846,7 +960,7 @@ $('mark-previous').onclick = async () => {
       problem: current.problem,
       mode: current.mode,
       workImage,
-      workEvidence: workBoard.reviewEvidence(),
+      workEvidence: workBoard.reviewEvidence(frame),
       hasWork: true,
       answerImage: drawn ? answerBoard.toDataURL() : null,
       hasAnswer: drawn,
@@ -859,7 +973,8 @@ $('mark-previous').onclick = async () => {
       );
       return;
     }
-    current.reviewImage = review.annotations?.length ? workImage : null;
+    current.reviewImage = workImage;
+    current.reviewFrame = frame;
     discussion.reset();
     displayReview({ ...review, answerRead: previous.answerRead || review.answerRead });
     if (ledger.updateReviewFeedback(sheet.problem.id, previous, current.review))
@@ -912,8 +1027,28 @@ $('dialog').addEventListener('click', (e) => {
   }
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && expanded && !$('dialog').open) expandBoard();
+  if (!expanded || $('dialog').open) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    expandBoard();
+  } else if (e.key === 'Tab') {
+    const controls = Array.from(
+      $('board-card').querySelectorAll(
+        'button:enabled, textarea:enabled, select:enabled, input:enabled, [tabindex="0"]'
+      )
+    ).filter((el) => el.getClientRects().length);
+    const first = controls[0],
+      last = controls.at(-1);
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last?.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first?.focus();
+    }
+  }
 });
+window.addEventListener('pagehide', capture);
 timerBinding = bindQuestionTimer(timer, { output: $('time-display'), onSave: capture });
 window.addEventListener('hashchange', () => {
   if (!roster.hasInvite()) return;

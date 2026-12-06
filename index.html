@@ -17,6 +17,7 @@
     <link rel="stylesheet" href="./roster.css" />
     <link rel="stylesheet" href="./desk.css" />
     <link rel="stylesheet" href="./discussion.css" />
+    <link rel="stylesheet" href="./workspace-board.css" />
     <script type="module" src="./app.js"></script>
   </head>
   <body>
@@ -84,7 +85,7 @@
       </div>
       <div class="workspace">
         <div class="main-column">
-          <section class="problem-card" aria-labelledby="problem-title">
+          <section id="problem-card" class="problem-card" aria-labelledby="problem-title">
             <canvas id="geometry" aria-hidden="true"></canvas>
             <div class="problem-content">
               <div class="problem-kicker">
@@ -99,10 +100,29 @@
           <section class="board-card panel" id="board-card" aria-labelledby="board-title">
             <div class="board-titlebar">
               <h2 id="board-title"><i data-icon="board"></i>Whiteboard</h2>
+              <div class="board-view-tools" role="group" aria-label="Whiteboard view">
+                <button id="zoom-out" class="icon-btn" aria-label="Zoom out" title="Zoom out">
+                  <i data-icon="minus"></i>
+                </button>
+                <output id="zoom-percent" aria-label="Whiteboard zoom">100%</output>
+                <button id="zoom-in" class="icon-btn" aria-label="Zoom in" title="Zoom in">
+                  <i data-icon="plus"></i>
+                </button>
+                <button
+                  id="fit-work"
+                  class="icon-btn"
+                  aria-label="Fit all writing"
+                  title="Fit all writing"
+                >
+                  <i data-icon="fit"></i>
+                </button>
+              </div>
+              <button id="fullscreen-ask" class="tool" hidden>Ask about a step</button>
               <button
                 id="expand"
                 class="icon-btn"
                 aria-label="Expand whiteboard"
+                aria-expanded="false"
                 title="Expand whiteboard"
               >
                 <i data-icon="expand"></i>
@@ -111,7 +131,9 @@
             <div class="board-area" id="work-area">
               <canvas
                 id="work-canvas"
+                tabindex="0"
                 aria-label="Work whiteboard. Draw your steps with a mouse, touch, or pen."
+                aria-describedby="board-navigation-help"
               ></canvas>
               <span class="canvas-placeholder" id="work-placeholder">Show your work here…</span>
             </div>
@@ -121,6 +143,15 @@
               </button>
               <button class="tool" id="eraser" aria-pressed="false">
                 <i data-icon="eraser"></i>Eraser
+              </button>
+              <button
+                class="tool"
+                id="pan"
+                aria-label="Pan whiteboard"
+                aria-pressed="false"
+                title="Drag to pan"
+              >
+                <i data-icon="hand"></i>Pan
               </button>
               <span class="vertical-rule"></span>
               <div class="swatches" role="group" aria-label="Pen color">
@@ -165,6 +196,12 @@
                 </button>
               </div>
             </div>
+            <span class="board-sr-only" id="board-navigation-help"
+              >Drag with Pan or use two fingers to move around. Pinch to zoom. With the board
+              focused, use the arrow keys to pan, plus or minus to zoom, and Home to fit your
+              writing.</span
+            >
+            <div id="board-discussion-slot"></div>
           </section>
 
           <section
@@ -246,12 +283,12 @@
               <p id="note-step" hidden></p>
             </div>
             <button class="hint-btn" id="view-marks" hidden>
-              <i data-icon="board"></i>View marked work
+              <i data-icon="board"></i>View highlighted steps
             </button>
             <button class="hint-btn" id="mark-previous" hidden>
               <i data-icon="pen"></i><span>Recheck written steps</span>
             </button>
-            <div id="discussion" hidden></div>
+            <div id="desk-discussion-slot"><div id="discussion" hidden></div></div>
             <button class="hint-btn" id="hint">
               <i data-icon="bulb"></i><span>Get a hint</span>
             </button>

@@ -11,6 +11,7 @@ export async function askAboutStep({
   history,
   workImage,
   workEvidence,
+  stepImage,
 }) {
   if (!problem?.id || typeof review?.correct !== 'boolean') {
     throw new Error('Check your work before asking about a step.');
@@ -37,9 +38,18 @@ export async function askAboutStep({
     question: question.trim(),
   };
   if (!quiz) details.workedSolution = problem.steps;
+  if (target?.bounds) details.selectedStep.boundsOnOriginalPage = target.bounds;
   const parts = [{ type: 'text', text: JSON.stringify(details) }];
   if (workImage)
     parts.push({ type: 'text', text: 'Student’s original working page.' }, imagePart(workImage));
+  if (stepImage)
+    parts.push(
+      {
+        type: 'text',
+        text: 'Close-up of the handwritten step the learner selected. Answer about this ink in the context of the original page.',
+      },
+      imagePart(stepImage)
+    );
   if (workEvidence?.image) {
     parts.push(
       {

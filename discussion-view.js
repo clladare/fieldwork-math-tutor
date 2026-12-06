@@ -18,10 +18,11 @@ export function markDiscussionTarget(mark, index) {
     key: 'mark:' + contentKey(JSON.stringify([detail, position])),
     label: `Correction ${index + 1}`,
     detail,
+    bounds: box || null,
   };
 }
 
-function targets(sheet) {
+function targets(sheet, lines) {
   const items = [];
   const add = (key, label, text) => {
     const detail = clean(text, 1400);
@@ -32,6 +33,7 @@ function targets(sheet) {
   for (const [i, mark] of (sheet.review.annotations || []).entries()) {
     if (mark?.observed && mark.correction) items.push(markDiscussionTarget(mark, i));
   }
+  items.push(...lines);
   if (sheet.mode === 'practice') {
     for (const [i, step] of (sheet.problem?.steps || []).entries())
       add(`worked:${i}`, `Worked step ${i + 1}`, step);
@@ -202,7 +204,15 @@ const control = (tag, role, text) => {
   return node;
 };
 
-export function createDiscussion({ container, getSheet, getWork, persist, ask, transcribe }) {
+export function createDiscussion({
+  container,
+  getSheet,
+  getWork,
+  getLineTargets = () => [],
+  persist,
+  ask,
+  transcribe,
+}) {
   let sheet = null,
     review = null,
     key = null,
@@ -290,7 +300,7 @@ export function createDiscussion({ container, getSheet, getWork, persist, ask, t
     ui.description.readOnly = sending || active;
   }
   function selected() {
-    const defaults = targets(sheet);
+    const defaults = targets(sheet, getLineTargets());
     const item = defaults.find((item) => item.key === key) || defaults[0];
     if (item.key === 'work') {
       const detail = clean(ui?.description.value, 180);
@@ -319,7 +329,7 @@ export function createDiscussion({ container, getSheet, getWork, persist, ask, t
   }
   function options() {
     ui.picker.replaceChildren();
-    for (const item of targets(sheet)) {
+    for (const item of targets(sheet, getLineTargets())) {
       const option = el('option', '', item.label);
       option.value = item.key;
       ui.picker.append(option);
@@ -356,7 +366,11 @@ export function createDiscussion({ container, getSheet, getWork, persist, ask, t
     ui.status.textContent = 'Your tutor is reading your question…';
     setControls();
     try {
-      const { workImage = null, workEvidence = null } = (await getWork()) || {};
+      const {
+        workImage = null,
+        workEvidence = null,
+        stepImage = null,
+      } = (await getWork(target)) || {};
       if (active !== version || !current()) return;
       const reply = await ask({
         question,
@@ -367,6 +381,7 @@ export function createDiscussion({ container, getSheet, getWork, persist, ask, t
         mode: sheet.mode,
         workImage,
         workEvidence,
+        stepImage,
       });
       if (active !== version || !current()) return;
       if (typeof reply !== 'string' || !reply.trim())
@@ -407,7 +422,7 @@ export function createDiscussion({ container, getSheet, getWork, persist, ask, t
   function open(requested) {
     refresh();
     if (!current()) return false;
-    const choices = targets(sheet),
+    const choices = targets(sheet, getLineTargets()),
       requestedKey = typeof requested === 'string' ? requested : requested?.key;
     const choice = choices.find(
       (item) =>
@@ -514,5 +529,8 @@ export function createDiscussion({ container, getSheet, getWork, persist, ask, t
       voice.cancel('Voice input cancelled when this tab was hidden.');
   });
   refresh();
-  return { refresh, open, reset };
+  function refreshTargets() {
+    if (ui && current()) options();
+  }
+  return { refresh, refreshTargets, open, reset };
 }

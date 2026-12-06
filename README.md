@@ -6,11 +6,13 @@ Sign in with a personal Puter account to practice math from Grade 1 through Calc
 
 ## Practice and placement
 
+Expand the whiteboard to keep the question above your work. Choose **Pan** and drag to make room in any direction. With touch, use two fingers to pan or pinch to zoom. The zoom controls work with a mouse, and **Fit all writing** brings the whole solution back into view. Submitting sends the full written solution, including work beyond the current screen.
+
 The math track covers 73 skills across 14 levels. Grades 1–8 lead into Algebra I, Geometry, Algebra II, Precalculus, Calculus AB, and Calculus BC. Each problem has a checked solution and worked explanation. Practice can mix skills or repeat a selected skill. A placement quiz can begin at any course, probes missed skills, and ends after five misses, mastery at the top course, or 56 questions. The highest level passed unlocks the next course for practice, and all earlier levels stay available. For example, a saved Grade 8 pass unlocks Algebra I. A learner who has yet to pass Grade 1 starts there. Passing Calculus BC opens the entire track.
 
 ## Ask about a step
 
-After a review, choose **Ask about a step** under Tutor notes, or open the question button next to a correction. In practice, you can also select any step from the worked solution. Type a question or record a short explanation. You can edit the voice transcript before sending it. The tutor can revisit the original handwriting, respond to your explanation, and answer follow-up questions about the same step. During placement it gives guidance without disclosing the solution.
+After a review, select a highlighted line or correction directly on the whiteboard to discuss that handwriting. In the expanded board, the conversation opens alongside the work. You can also choose **Ask about a step** under Tutor notes. In practice, the menu includes the worked solution steps. Type a question or record a short explanation. You can edit the voice transcript before sending it. The tutor can revisit the original handwriting and answer follow-up questions about that step. During placement it gives guidance without disclosing the solution.
 
 Conversations stay with the problem in the current browser tab. When you send a question, the tutor receives that step’s recent exchange and the submitted work. Voice transcription sends the recorded clip through Puter to OpenAI. The app does not save the audio or include these conversations in instructor reports.
 

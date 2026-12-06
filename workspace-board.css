@@ -1,0 +1,157 @@
+.board-titlebar {
+  gap: 8px;
+}
+.board-view-tools {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  color: var(--green);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.board-view-tools .icon-btn {
+  width: 30px;
+  height: 30px;
+}
+#zoom-percent {
+  min-width: 4ch;
+  font-size: 0.76rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.board-card .toolbar {
+  flex-wrap: wrap;
+}
+.board-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+#work-canvas:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: -3px;
+}
+#board-discussion-slot {
+  display: none;
+}
+.board-card.expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  border: 0;
+  border-radius: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+  grid-template-areas: 'question' 'heading' 'paper' 'marks' 'tools';
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+.expanded #problem-card {
+  grid-area: question;
+  min-height: 0;
+  display: block;
+  padding: clamp(9px, 1.75vh, 16px) clamp(14px, 2.4vw, 35px);
+  border-radius: 0;
+  max-height: 30vh;
+  overflow: auto;
+}
+.expanded #problem-card .problem-content {
+  width: 100%;
+}
+.expanded #problem-card .problem-kicker {
+  font-size: 0.66rem;
+}
+.expanded #problem-card #problem-title {
+  font-size: clamp(1rem, 2.05vw, 1.5rem);
+  line-height: 1.25;
+  margin: 4px 0 0;
+}
+.expanded #problem-card .expression {
+  font-size: clamp(1.15rem, 3vw, 2rem);
+  margin-top: 2px;
+}
+.expanded #problem-card #geometry {
+  opacity: 0.23;
+}
+.expanded .board-titlebar {
+  grid-area: heading;
+  min-height: 40px;
+  padding: 4px 12px;
+}
+.expanded .board-area {
+  grid-area: paper;
+  min-height: 0;
+}
+.expanded .toolbar {
+  grid-area: tools;
+}
+.expanded .whiteboard-mark-tray {
+  grid-area: marks;
+  max-height: 12vh;
+  overflow-y: auto;
+}
+.expanded #fullscreen-ask {
+  color: var(--green);
+  border: 1px solid var(--line);
+}
+.expanded:has(.discussion-panel) #fullscreen-ask {
+  display: none;
+}
+.expanded:has(.discussion-panel) {
+  grid-template-columns: minmax(0, 1fr) minmax(270px, min(34vw, 450px));
+  grid-template-areas: 'question question' 'heading talk' 'paper talk' 'marks talk' 'tools talk';
+}
+.expanded #board-discussion-slot:has(.discussion-panel) {
+  grid-area: talk;
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-left: 1px solid var(--line);
+}
+.expanded #board-discussion-slot .discussion-panel {
+  border: 0;
+  border-radius: 0;
+}
+@media (max-width: 620px) {
+  .board-titlebar {
+    padding: 5px 8px;
+  }
+  .board-titlebar h2 {
+    font-size: 1.1rem;
+  }
+  .board-titlebar h2 i {
+    display: none;
+  }
+  .expanded:has(.discussion-panel) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(45px, 1fr) auto auto minmax(0, 42%);
+    grid-template-areas: 'question' 'heading' 'paper' 'marks' 'tools' 'talk';
+  }
+  .expanded #board-discussion-slot:has(.discussion-panel) {
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+  .expanded #fullscreen-ask {
+    max-width: 8.5ch;
+    line-height: 1.1;
+    font-size: 0.7rem;
+  }
+}
+@media (max-height: 490px) {
+  .expanded #problem-card {
+    padding-block: 5px;
+  }
+  .expanded #problem-card .problem-kicker {
+    display: none;
+  }
+  .expanded .toolbar {
+    padding-block: 3px;
+    min-height: 35px;
+  }
+}

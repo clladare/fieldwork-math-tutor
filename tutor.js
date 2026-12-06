@@ -1,6 +1,7 @@
 import { checkAnswer, gradeSkills, levelLabel, MAX_LEVEL } from './curriculum.js';
 import { prepareReviewGuide } from './board.js';
 import { cleanAnnotations } from './markup.js';
+import { verifiedInkLocation } from './ink-regions.js';
 
 // The official browser SDK handles sign-in and sends requests using the signed-in
 // tester's Puter allowance. This module never needs an application API key.
@@ -101,6 +102,7 @@ const workProperties = {
       },
     ],
   },
+  inkRegionId: { type: 'integer' },
   repair: { type: 'string' },
 };
 const workReadFormat = strictFormat('math_work_read', workProperties);
@@ -530,6 +532,7 @@ const workInstructions = [
   'operation is the move actually shown. operationMark is its exact visible sign and operand(s), or empty when no explicit operation can be read. Do not invent an operationMark to fit the resulting number. numericStep is the numerical relationship demonstrated by that visible move and the next line, or empty. Distinguish what the learner wrote from what the problem suggests.',
   'kind classifies the mathematical issue; neededOperation identifies the correct operation at that point. repair is a single corrected mathematical expression, not prose, or empty if it cannot be stated precisely. Do not supply a solution in placement mode. For sound work put one clear, surviving, correct mathematical statement into after if available. For revised or unclear work leave evidence fields empty. For every non-error status use unknown operations, none for kind and null bounds.',
   'Bound the erroneous operation or resulting line, not the earlier correct equation. Use integer 0–1000 coordinates of the original WHITE working page, excluding rulers. Close-up and history panel coordinates are never page coordinates. Use null if the location is uncertain.',
+  'inkRegions lists actual ink groups on the original page, with IDs and normalized bounds. Independently match the visible erroneous operation to one region if you can. Set inkRegionId to its ID even if the exact box is difficult to draw. Return 0 for uncertainty, other statuses, or an error spanning indistinguishable regions. A region alone implies nothing about the math.',
 ].join(' ');
 
 function mathKey(value) {
@@ -681,6 +684,7 @@ async function prepareWork(problem, mode, workImage, workEvidence) {
         ...problemDetails(problem),
         mode,
         workingCoordinateRulers: Boolean(guide),
+        inkRegions: guide?.inkBands || [],
       }),
     },
     { type: 'text', text: 'Full working area:' },
@@ -842,18 +846,7 @@ function verifyError(first, second, mode, guide, problem) {
     correction += ' ' + problem.hint.trim();
   const b = validBounds(first.bounds) ? first.bounds : null,
     c = validBounds(second.bounds) ? second.bounds : null;
-  // Both readers can agree on the mathematical step without locating it
-  // precisely enough for a box. Keep that feedback in the text-only list.
-  const nearby =
-    b &&
-    c &&
-    !(
-      b.right + 40 < c.left ||
-      c.right + 40 < b.left ||
-      b.bottom + 40 < c.top ||
-      c.bottom + 40 < b.top
-    );
-  const bounds = nearby && guide ? guide.locateInk(c) : null;
+  const bounds = verifiedInkLocation(guide, b, c, first.inkRegionId, second.inkRegionId);
   return cleanAnnotations([{ observed, correction, bounds }])[0] ?? null;
 }
 

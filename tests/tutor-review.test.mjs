@@ -193,10 +193,9 @@ test('unrecognized equivalent forms use the text model without exposing images',
   assert.ok(!JSON.stringify(calls[0].messages).includes('data:image'));
 });
 
-test('equivalent equation orientation and multiplication notation retain the confirmed transition as a text note when location contains no ink', async (t) => {
+function mockWorkPixels(t, pixels) {
   const oldDoc = globalThis.document,
     oldImage = globalThis.Image;
-  const pixels = new Uint8ClampedArray(40 * 40 * 4).fill(255);
   const context = new Proxy(
     { getImageData: () => ({ data: pixels }) },
     { get: (obj, k) => obj[k] ?? (() => {}) }
@@ -215,6 +214,10 @@ test('equivalent equation orientation and multiplication notation retain the con
     if (oldImage === undefined) delete globalThis.Image;
     else globalThis.Image = oldImage;
   });
+}
+
+test('equivalent equation orientation and multiplication notation retain the confirmed transition as a text note when location contains no ink', async (t) => {
+  mockWorkPixels(t, new Uint8ClampedArray(40 * 40 * 4).fill(255));
   const calls = mock(t, {
     math_work_read: inverse,
     math_work_verify: { ...inverse, before: '25 = 5 × h', after: '20 = h' },
@@ -224,6 +227,25 @@ test('equivalent equation orientation and multiplication notation retain the con
   assert.equal(out.annotations[0].bounds, null);
   assert.match(out.nextStep, /Divide both sides by 5/);
   assert.ok(JSON.parse(calls[0].messages[1].content[0].text).workingCoordinateRulers);
+});
+
+test('the independent readers can both select the visible error row without estimating pixel coordinates', async (t) => {
+  const pixels = new Uint8ClampedArray(40 * 40 * 4).fill(255);
+  for (const top of [6, 24])
+    for (let y = top; y < top + 4; y++)
+      for (let x = 8; x < 28; x++) pixels.fill(32, (y * 40 + x) * 4, (y * 40 + x) * 4 + 3);
+  mockWorkPixels(t, pixels);
+  const sameRow = { ...inverse, bounds: null, inkRegionId: 2 };
+  const calls = mock(t, { math_work_read: sameRow, math_work_verify: sameRow });
+  const result = await reviewWork({ problem, typedAnswer: '20', workImage });
+  assert.deepEqual(
+    calls.map((c) => c.name),
+    ['math_work_read', 'math_work_verify']
+  );
+  const groups = JSON.parse(calls[0].messages[1].content[0].text).inkRegions;
+  assert.equal(groups.length, 2);
+  assert.deepEqual(result.annotations[0].bounds, groups[1].bounds);
+  assert.ok(result.annotations[0].bounds.top > 500);
 });
 
 test('upper-course work can retain a verified symbolic repair and provide a worked check on success', async (t) => {

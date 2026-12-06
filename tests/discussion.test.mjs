@@ -57,6 +57,14 @@ test('discussion sends just this step, its conversation and the submitted board 
   assert.equal(options.model, HANDWRITING_MODEL);
   assert.equal(options.fallback, false);
   assert.doesNotMatch(JSON.stringify(messages), /private|unrelated/);
+  const bounds = { left: 100, top: 250, right: 450, bottom: 400 };
+  const crop = 'data:image/png;base64,BBBB';
+  await askAboutStep({ ...args, target: { ...args.target, bounds }, stepImage: crop });
+  assert.deepEqual(
+    JSON.parse(messages[1].content[0].text).selectedStep.boundsOnOriginalPage,
+    bounds
+  );
+  assert.ok(messages[1].content.some((part) => part.image_url?.url === crop));
   await askAboutStep({ ...args, mode: 'quiz' });
   assert.equal(JSON.parse(messages[1].content[0].text).workedSolution, undefined);
   assert.match(messages[0].content, /Do not reveal the final answer/);

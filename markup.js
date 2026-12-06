@@ -1,3 +1,5 @@
+export { createWhiteboardMarks } from './whiteboard-marks.js';
+
 const scale = 1000;
 let instance = 0;
 
@@ -35,10 +37,13 @@ function element(tag, cls, text) {
   return node;
 }
 
-function createMark(bounds, number, description) {
+function createMark(bounds, number, description, onAsk) {
   const mark = element('button', 'markup-box');
   mark.type = 'button';
-  mark.setAttribute('aria-label', `Read correction ${number}`);
+  mark.setAttribute(
+    'aria-label',
+    onAsk ? `Ask about correction ${number}` : `Read correction ${number}`
+  );
   mark.setAttribute('aria-describedby', description.id);
   Object.assign(mark.style, {
     left: `${bounds.left / 10}%`,
@@ -50,15 +55,16 @@ function createMark(bounds, number, description) {
   if (bounds.top < 85) pin.classList.add('below-top');
   if (bounds.left > 880) pin.classList.add('near-right');
   mark.append(pin);
-  mark.addEventListener('click', () => description.focus());
+  mark.addEventListener('click', onAsk || (() => description.focus()));
   return mark;
 }
 
-// Render a frozen submission, never the live ink canvas. All text is also
-// present in the ordered list so interpreting coordinates is optional.
-export function renderMarkup(container, workImage, annotations, onAsk) {
+// Reviewed work can live on the navigable board or in a standalone frozen
+// figure. All corrections also remain reachable as ordinary text controls.
+export function renderMarkup(container, workImage, annotations, onAsk, { whiteboard, frame } = {}) {
   container.replaceChildren();
   const notes = cleanAnnotations(annotations);
+  whiteboard?.show({ workImage, annotations: notes, frame });
   container.hidden = !notes.length;
   if (!notes.length) return;
   const prefix = `work-corrections-${++instance}`;
@@ -83,13 +89,17 @@ export function renderMarkup(container, workImage, annotations, onAsk) {
       const ask = element('button', 'markup-toggle', 'Ask about this step');
       ask.type = 'button';
       ask.setAttribute('aria-label', 'Ask about correction ' + number);
-      ask.addEventListener('click', () => onAsk(note, index));
+      ask.addEventListener('click', () =>
+        whiteboard ? whiteboard.askCorrection(note, index) : onAsk(note, index)
+      );
       item.append(ask);
     }
     list.append(item);
-    if (note.bounds) overlay.append(createMark(note.bounds, number, item));
+    if (note.bounds && !whiteboard)
+      overlay.append(createMark(note.bounds, number, item, onAsk && (() => onAsk(note, index))));
   }
   if (
+    !whiteboard &&
     typeof workImage === 'string' &&
     workImage.length <= 6_666_690 &&
     /^data:image\/png;base64,[a-z0-9+/]+=*$/i.test(workImage)
