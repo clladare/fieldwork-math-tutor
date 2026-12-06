@@ -56,6 +56,9 @@ export function reportProjection(input) {
   const placement = gradeOk(input?.placement?.grade)
     ? { grade: input.placement.grade, at: date(input.placement.at) }
     : null;
+  if (placement && typeof input.placement.passed === 'boolean') {
+    placement.passed = input.placement.passed;
+  }
   const recent = [];
   for (const item of Array.isArray(input?.recent) ? input.recent : []) {
     const skillLabel = skills.get(item?.grade + ':' + item?.skill);

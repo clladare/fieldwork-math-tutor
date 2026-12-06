@@ -9,6 +9,8 @@ import {
   MAX_LEVEL,
   levels,
   levelLabel,
+  practiceCeiling,
+  quizPlacement,
 } from '../curriculum.js';
 
 test('each grade rotates skills and every generated problem has an accepted exact solution', () => {
@@ -70,6 +72,30 @@ function answer(quiz, correct) {
   });
   return advanceQuiz(quiz, problem, correct);
 }
+
+test('passing a level unlocks its successor and the Grade 1 starting floor needs evidence', () => {
+  assert.equal(practiceCeiling(null), MAX_LEVEL);
+  const floors = [newQuiz(1), answer(newQuiz(1), true)];
+  for (let quiz of floors) {
+    for (let miss = 0; miss < 5; miss++) quiz = answer(quiz, false);
+    assert.deepEqual(quizPlacement(quiz), { grade: 1, passed: false });
+    assert.equal(practiceCeiling(quizPlacement(quiz)), 1);
+  }
+  let passed = answer(answer(newQuiz(1), true), true);
+  for (let miss = 0; miss < 5; miss++) passed = answer(passed, false);
+  assert.equal(passed.done, true);
+  assert.deepEqual(quizPlacement(passed), { grade: 1, passed: true });
+  assert.equal(practiceCeiling(quizPlacement(passed)), 2);
+  assert.equal(practiceCeiling({ grade: 1, at: 1234 }), 1);
+  assert.equal(practiceCeiling({ grade: 8, at: 1234 }), 9);
+  let middleSchool = newQuiz(8);
+  for (let i = 0; i < 3; i++) middleSchool = answer(middleSchool, true);
+  for (let miss = 0; miss < 5; miss++) middleSchool = answer(middleSchool, false);
+  assert.deepEqual(quizPlacement(middleSchool), { grade: 8, passed: true });
+  assert.equal(levelLabel(practiceCeiling(quizPlacement(middleSchool))), 'Algebra I');
+  assert.equal(practiceCeiling({ grade: MAX_LEVEL, passed: true }), MAX_LEVEL);
+  assert.equal(practiceCeiling({ grade: MAX_LEVEL }), MAX_LEVEL);
+});
 
 test('a correct answer advances to a different domain and two domains increase the grade', () => {
   const start = newQuiz(3),

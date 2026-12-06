@@ -20,6 +20,21 @@ const int = (low, high) => low + Math.floor(Math.random() * (high - low + 1));
 const pick = (values) => values[int(0, values.length - 1)];
 const gradeNumber = (value) => Math.min(MAX_LEVEL, Math.max(1, Math.floor(Number(value)) || 1));
 export const levelLabel = (value) => levels[gradeNumber(value) - 1].label;
+
+// Grade 1 doubles as the starting floor. Every higher placement could only
+// have been awarded after the student demonstrated that level in the quiz.
+export function normalizePlacement(placement) {
+  const grade = typeof placement === 'number' ? placement : placement?.grade;
+  if (!Number.isInteger(grade) || grade < 1 || grade > MAX_LEVEL) return null;
+  return { grade, passed: grade > 1 || placement?.passed === true };
+}
+
+export function practiceCeiling(placement) {
+  if (placement == null) return MAX_LEVEL;
+  const result = normalizePlacement(placement);
+  if (!result) return 1;
+  return Math.min(MAX_LEVEL, result.grade + Number(result.passed));
+}
 const gcd = (a, b) => (b === 0 ? Math.abs(a) : gcd(b, a % b));
 
 function fraction(n, d) {
@@ -806,6 +821,17 @@ function recordFor(quiz, grade) {
   return quiz.records[grade] ?? { correctSkills: [], askedSkills: [], misses: 0 };
 }
 
+function requiredSkills(grade) {
+  return grade === MAX_LEVEL ? 5 : grade >= 8 ? 3 : 2;
+}
+
+export function quizPlacement(quiz) {
+  const grade = quiz?.level;
+  const skills = quiz?.records?.[grade]?.correctSkills;
+  const passed = Array.isArray(skills) && new Set(skills).size >= requiredSkills(grade);
+  return normalizePlacement({ grade, passed }) ?? { grade: 1, passed: false };
+}
+
 function nextSkill(quiz, grade, previous) {
   const record = recordFor(quiz, grade);
   const available = skills[grade].map(([id]) => id);
@@ -858,8 +884,7 @@ export function advanceQuiz(quiz, problem, correct) {
     lastProblemId: problem.id,
     probe: false,
   };
-  const skillsRequired = quiz.grade === MAX_LEVEL ? 5 : quiz.grade >= 8 ? 3 : 2;
-  const mastered = record.correctSkills.length >= skillsRequired;
+  const mastered = record.correctSkills.length >= requiredSkills(quiz.grade);
   if (mastered) next.level = Math.max(quiz.level, quiz.grade);
   if (next.misses >= 5 || (mastered && quiz.grade === MAX_LEVEL) || next.count >= MAX_LEVEL * 4) {
     next.done = true;

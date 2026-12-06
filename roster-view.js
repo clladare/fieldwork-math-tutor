@@ -1,5 +1,5 @@
 import { matchesOwner } from './owner.js';
-import { levelLabel } from './curriculum.js';
+import { levelLabel, normalizePlacement, practiceCeiling } from './curriculum.js';
 import { $, escapeHtml as esc, showDialog, toast } from './ui.js';
 import { renderTrends } from './trends.js';
 import {
@@ -27,6 +27,16 @@ function dateText(time) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
     time
   );
+}
+export function rosterPlacement(placement) {
+  const available = levelLabel(practiceCeiling(placement));
+  const result = normalizePlacement(placement);
+  if (!result) return { available, assessment: 'No placement yet.' };
+  const level = levelLabel(result.grade);
+  const assessment = result.passed
+    ? `Assessed level · ${level}`
+    : `Placement starting point · ${level}`;
+  return { available, assessment };
 }
 function notesHtml(cache) {
   if (!cache?.report) return '<p>Generate notes from the student’s recent first reviews.</p>';
@@ -290,6 +300,7 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
       const cache = await readNotes(studentId);
       if (!currentView(view, token, id)) return;
       const s = data.summary;
+      const placement = s && rosterPlacement(s.placement);
       const link = !own && data.status === 'Invited';
       const body =
         '<div class="roster-toolbar"><button id="roster-back" class="outline-btn">All students</button>' +
@@ -309,8 +320,11 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
             s.reviewed +
             '</strong><span>First reviews correct</span></div>' +
             '<div><strong>' +
-            esc(s.placement ? levelLabel(s.placement.grade) : 'Unplaced') +
-            '</strong><span>Practice placement</span></div></div>' +
+            esc(placement.available) +
+            '</strong><span>Practice available through</span></div></div>' +
+            '<p class="roster-status">' +
+            esc(placement.assessment) +
+            '</p>' +
             '<h3>Recent reviews</h3>' +
             (s.recent.length
               ? '<ul class="roster-reviews">' +

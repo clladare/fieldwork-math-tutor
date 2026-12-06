@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
+import { practiceCeiling, levelLabel } from '../curriculum.js';
 
 // The production module pins its own fingerprint. Keep this allowlist inside
 // this isolated test process so the fixtures cannot change the deployed pin.
@@ -39,6 +40,7 @@ const {
   refreshNotes,
 } = await import('../roster.js');
 hooks.deregister();
+const { rosterPlacement } = await import('../roster-view.js');
 
 const fixture = {
   reviewed: 2,
@@ -302,4 +304,45 @@ test('a lost grant response can be revoked from a pending enrollment', async (t)
   await stopSharing(learner);
   assert.equal(f.grants.size, 0);
   assert.equal(await enrollmentFor(learner), null);
+});
+
+test('instructor snapshots retain optional placement evidence and show the next available level', async (t) => {
+  const f = setup(t);
+  const student = await addStudent('Practice levels');
+  f.login(learner);
+  await enroll(learner, student.id, instructor);
+  const at = Date.UTC(2026, 5, 1);
+  for (const input of [
+    { grade: 8, at },
+    { grade: 8, at, passed: true },
+    { grade: 1, at, passed: false },
+  ]) {
+    f.login(learner);
+    await publishProjection(learner, { ...fixture, placement: { ...input, practiceCeiling: 14 } });
+    f.login(instructor);
+    const { summary } = await studentSnapshot(student.id);
+    assert.deepEqual(summary.placement, input);
+    const view = rosterPlacement(summary.placement);
+    assert.deepEqual(
+      view,
+      input.grade === 8
+        ? { available: 'Algebra I', assessment: 'Assessed level · Grade 8' }
+        : { available: 'Grade 1', assessment: 'Placement starting point · Grade 1' }
+    );
+  }
+  const firstPass = reportProjection({ placement: { grade: 1, at, passed: true } }).placement;
+  assert.equal(rosterPlacement(firstPass).available, 'Grade 2');
+  assert.deepEqual(rosterPlacement({ grade: 1, at }), {
+    available: 'Grade 1',
+    assessment: 'Placement starting point · Grade 1',
+  });
+  assert.equal(rosterPlacement({ grade: 14, at, passed: true }).available, 'Calculus BC');
+  assert.deepEqual(reportProjection({ placement: { grade: 1, at, passed: 'true' } }).placement, {
+    grade: 1,
+    at,
+  });
+  assert.deepEqual(rosterPlacement(null), {
+    available: levelLabel(practiceCeiling(null)),
+    assessment: 'No placement yet.',
+  });
 });

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QuestionTimer, formatDuration, bindQuestionTimer } from '../timing.js';
 import { Progress, timingTrends, read, write } from '../progress.js';
+import { practiceCeiling } from '../curriculum.js';
 
 test('active time survives reload, overlapping pauses, unclear reviews and revisions', () => {
   let now = 1000;
@@ -155,6 +156,39 @@ test('a saved graded sheet can recover its last review once without creating ano
   assert.equal(ledger.summary().reviewed, 1);
   assert.equal(ledger.summary().recent[0].elapsedMs, null);
   assert.equal(ledger.summary().recent[0].feedback, 'Check the exponent.');
+});
+
+test('historical placements resolve at read time and new pass evidence survives a reload', (t) => {
+  mockStorage(t);
+  const stamp = 123456;
+  const legacy = {
+    reviewed: 6,
+    correct: 4,
+    skills: {},
+    last: null,
+    updated: stamp,
+    ids: [],
+    placement: { grade: 8, at: stamp, source: 'quiz' },
+  };
+  write('record:guest', { archived: legacy });
+  const ledger = new Progress(null);
+  const previous = ledger.summary().placement;
+  assert.deepEqual(previous, { grade: 8, at: stamp, source: 'quiz', passed: true });
+  assert.equal(practiceCeiling(previous), 9);
+  let now = stamp;
+  t.mock.method(Date, 'now', () => ++now);
+  for (const [i, [placement, grade, passed, limit]] of [
+    [1, 1, false, 1],
+    [{ grade: 1, passed: true }, 1, true, 2],
+    [8, 8, true, 9],
+    [{ grade: 8, passed: true }, 8, true, 9],
+    [{ grade: 14, passed: true }, 14, true, 14],
+  ].entries()) {
+    assert.ok(ledger.submit(problem('placement-' + i), false, placement, { mode: 'quiz' }));
+    const saved = new Progress(null).summary().placement;
+    assert.deepEqual(saved, { grade, passed, at: now });
+    assert.equal(practiceCeiling(saved), limit);
+  }
 });
 
 test('daily trends weight only first, correct timed responses; legacy counts stay intact', (t) => {

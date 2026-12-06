@@ -6,7 +6,7 @@ Sign in with a personal Puter account to practice math from Grade 1 through Calc
 
 ## Practice and placement
 
-The math track covers 73 skills across 14 levels. Grades 1–8 lead into Algebra I, Geometry, Algebra II, Precalculus, Calculus AB, and Calculus BC. Each problem has a checked solution and worked explanation. Practice can mix skills or repeat a selected skill. A placement quiz can begin at any course, probes missed skills, and ends after five misses, mastery at the top course, or 56 questions. Placement unlocks the assigned level and every lower level in math. It estimates where to practice in this question bank.
+The math track covers 73 skills across 14 levels. Grades 1–8 lead into Algebra I, Geometry, Algebra II, Precalculus, Calculus AB, and Calculus BC. Each problem has a checked solution and worked explanation. Practice can mix skills or repeat a selected skill. A placement quiz can begin at any course, probes missed skills, and ends after five misses, mastery at the top course, or 56 questions. The highest level passed unlocks the next course for practice, and all earlier levels stay available. For example, a saved Grade 8 pass unlocks Algebra I. A learner who has yet to pass Grade 1 starts there. Passing Calculus BC opens the entire track.
 
 ## Timed practice
 

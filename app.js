@@ -4,6 +4,8 @@ import {
   newQuiz,
   advanceQuiz,
   gradeSkills,
+  practiceCeiling,
+  quizPlacement,
   MAX_LEVEL,
   levelLabel,
 } from './curriculum.js';
@@ -35,7 +37,25 @@ let note = welcome,
   lastFocus = null;
 const profileId = () => user?.id ?? 'guest';
 const draftKey = () => 'desk:' + profileId();
-const maxGrade = () => ledger.summary().placement?.grade ?? MAX_LEVEL;
+const maxGrade = () => practiceCeiling(ledger.summary().placement);
+function suggestedPracticeLevel(placement) {
+  return placement ? practiceCeiling(placement) : 3;
+}
+function describePracticeAccess(placement) {
+  const next = practiceCeiling(placement);
+  if (next > placement.grade) {
+    return (
+      'You passed ' +
+      levelLabel(placement.grade) +
+      ' and can now practice ' +
+      levelLabel(next) +
+      ' or any earlier level.'
+    );
+  }
+  return next === MAX_LEVEL
+    ? 'You passed ' + levelLabel(MAX_LEVEL) + '. Every math level is open for practice.'
+    : 'Your quiz recommends starting with ' + levelLabel(next) + '.';
+}
 const bound = (n, max = MAX_LEVEL) => Math.min(max, Math.max(1, Math.round(Number(n) || 3)));
 const timer = new QuestionTimer();
 let timerBinding;
@@ -162,17 +182,17 @@ function answerMode(mode) {
 function metrics() {
   const sum = ledger.summary(),
     q = current.quiz;
+  const openLevel = sum.placement ? practiceCeiling(sum.placement) : current.grade;
   $('count-reviewed').textContent = sum.reviewed;
   $('count-correct').textContent = sum.correct;
   $('level-caption').textContent = q
     ? 'Quiz · ' + q.count + ' reviewed · ' + q.misses + ' of 5 misses'
     : sum.placement
-      ? 'Placed at ' + levelLabel(sum.placement.grade)
+      ? 'Practice through ' + levelLabel(openLevel)
       : levelLabel(current.grade) + ' practice';
   $('level-dots').innerHTML = Array.from(
     { length: MAX_LEVEL },
-    (_, i) =>
-      '<b class="' + (i < (sum.placement?.grade ?? current.grade) ? 'filled' : '') + '"></b>'
+    (_, i) => '<b class="' + (i < openLevel ? 'filled' : '') + '"></b>'
   ).join('');
   $('account-name').textContent = user ? user.name : 'Sign in';
   $('tutor-status').textContent = user ? 'OpenAI tutor' : 'Practice guide';
@@ -331,12 +351,17 @@ function submitFeedback(result) {
   }
   if (current.quiz) current.quiz = advanceQuiz(current.quiz, current.problem, correct);
   if (!current.firstGraded) {
-    ledger.submit(current.problem, correct, current.quiz?.done ? current.quiz.level : null, {
-      elapsedMs: timer.freeze(),
-      mode: current.mode,
-      feedback,
-      nextStep,
-    });
+    ledger.submit(
+      current.problem,
+      correct,
+      current.quiz?.done ? quizPlacement(current.quiz) : null,
+      {
+        elapsedMs: timer.freeze(),
+        mode: current.mode,
+        feedback,
+        nextStep,
+      }
+    );
     current.firstGraded = true;
     void roster.publish();
   }
@@ -453,7 +478,7 @@ function startQuizDialog() {
   showDialog(
     'Placement quiz',
     'Find your practice level',
-    '<p>Start at a familiar grade. Correct answers across different skills move you up. A missed answer leads to a closer look at that skill.</p><p>The quiz gives you a practice level after five misses, or sooner if you master the top grade.</p><label class="dialog-field" for="quiz-start-grade">Starting grade <select id="quiz-start-grade">' +
+    '<p>Start at a familiar grade. Correct answers across different skills move you up. A missed answer leads to a closer look at that skill.</p><p>The quiz ends after five misses, after 56 questions, or when you pass Calculus BC. You can practice one level beyond the highest level you pass, up to Calculus BC, and revisit any earlier level.</p><label class="dialog-field" for="quiz-start-grade">Starting grade <select id="quiz-start-grade">' +
       gradeOptions(MAX_LEVEL, current.grade) +
       '</select></label><small>Your current practice problem will be replaced.</small><div class="dialog-actions"><button class="primary" id="start-quiz">Start quiz</button><button class="outline-btn" id="cancel-quiz">Keep practicing</button></div>'
   );
@@ -470,25 +495,24 @@ function startQuizDialog() {
 function placementResult() {
   const q = current.quiz;
   if (!q?.done) return;
-  const grades = q.level > 1 ? 'Grade 1 through ' + levelLabel(q.level) : 'Grade 1';
+  const assessed = quizPlacement(q);
+  const next = practiceCeiling(assessed);
   showDialog(
     'Placement complete',
-    'Practice at ' + levelLabel(q.level),
+    'Practice at ' + levelLabel(next),
     '<p>You answered ' +
       (q.count - q.misses) +
       ' of ' +
       q.count +
       ' questions correctly. ' +
-      esc(grades) +
-      ' ' +
-      (q.level > 1 ? 'are' : 'is') +
-      ' now available for practice.</p><p>This is a starting point based on the skills in this quiz. You can take it again as you learn.</p><div class="dialog-actions"><button class="primary" id="practice-result">Practice ' +
-      esc(levelLabel(q.level)) +
+      esc(describePracticeAccess(assessed)) +
+      '</p><div class="dialog-actions"><button class="primary" id="practice-result">Practice ' +
+      esc(levelLabel(next)) +
       '</button><button class="outline-btn" id="result-notes">Review last answer</button></div>'
   );
   $('practice-result').onclick = () => {
     $('dialog').close();
-    startPractice(q.level);
+    startPractice(next);
   };
   $('result-notes').onclick = () => {
     $('dialog').close();
@@ -508,7 +532,7 @@ function progressDialog() {
       ' problems reviewed on the first try.</p><p>' +
       esc(
         sum.placement
-          ? 'Your placement is ' + levelLabel(sum.placement.grade) + '.'
+          ? describePracticeAccess(sum.placement)
           : 'Complete a placement quiz to set your practice level.'
       ) +
       '</p>' +
@@ -567,13 +591,14 @@ function useProfile(profile) {
   }
   const draft = read(draftKey(), null, true);
   const newProfileDesk = !validDraft(draft);
-  const d = validDraft(draft) ? draft : newDesk(ledger.summary().placement?.grade ?? 3);
+  const d = validDraft(draft) ? draft : newDesk(suggestedPracticeLevel(ledger.summary().placement));
   installDesk(d, !!profile && !validDraft(draft));
   void roster.onLogin(profile);
   if (profile)
     void ledger.sync(() => {
       if (validDraft(draft)) ledger.recoverLastReview(draft);
-      const placement = ledger.summary().placement?.grade;
+      const placement = ledger.summary().placement;
+      const allowedLevel = practiceCeiling(placement);
       const untouched =
         newProfileDesk &&
         current === d &&
@@ -585,9 +610,9 @@ function useProfile(profile) {
       if (
         current.mode === 'practice' &&
         placement &&
-        (current.grade > placement || (untouched && current.grade !== placement))
+        (current.grade > allowedLevel || (untouched && current.grade !== allowedLevel))
       )
-        startPractice(placement);
+        startPractice(allowedLevel);
       else render();
       void roster.publish();
     });
@@ -760,14 +785,14 @@ $('practice-nav').onclick = () => {
     return;
   }
   if (current.quiz.done) {
-    startPractice(current.quiz.level);
+    startPractice(practiceCeiling(quizPlacement(current.quiz)));
     return;
   }
   confirmChange(
     'Leave this quiz?',
     'Your completed reviews are saved. Leaving ends this quiz before it assigns a placement.',
     'Return to practice',
-    () => startPractice(ledger.summary().placement?.grade ?? 3)
+    () => startPractice(suggestedPracticeLevel(ledger.summary().placement))
   );
 };
 $('quiz-nav').onclick = startQuizDialog;

@@ -1,4 +1,5 @@
 import { saveProgress, loadProgress } from './tutor.js';
+import { normalizePlacement } from './curriculum.js';
 const prefix = 'fieldwork:math:v1:';
 export function read(key, fallback, session = false) {
   try {
@@ -165,7 +166,10 @@ export class Progress {
     for (const record of Object.values(this.records).filter(safeRecord)) {
       out.reviewed += record.reviewed;
       out.correct += record.correct;
-      if (record.placement?.at > (out.placement?.at ?? 0)) out.placement = record.placement;
+      if (record.placement?.at > (out.placement?.at ?? 0)) {
+        const placement = normalizePlacement(record.placement);
+        if (placement) out.placement = { ...record.placement, ...placement };
+      }
       if (record.last?.at > (out.last?.at ?? 0)) out.last = record.last;
       for (const entry of Array.isArray(record.recent) ? record.recent : []) {
         if (typeof entry?.id !== 'string' || !count(entry.at) || typeof entry.correct !== 'boolean')
@@ -275,7 +279,8 @@ export class Progress {
     record.reviewed++;
     record.correct += Number(correct);
     record.updated = Math.max(t, (record.updated ?? 0) + 1);
-    if (placement) record.placement = { grade: placement, at: t };
+    const result = normalizePlacement(placement);
+    if (result) record.placement = { ...result, at: t };
     record.last = { skill: label, correct, at: t };
     record.ids = [...record.ids.slice(-63), problem.id];
     const recent = Array.isArray(record.recent) ? record.recent : [];
