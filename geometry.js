@@ -51,16 +51,17 @@ function protractor(ctx) {
   }
   line(scales, -88, 0, 88, 0);
   line(scales, -90, 4.5, 90, 4.5);
-  engrave(ctx, scales, 'rgba(194,218,176,.58)', .6);
+  engrave(ctx, scales, 'rgba(194,218,176,.58)', 0.6);
   const ticks = new Path2D();
   for (let degree = 0; degree <= 180; degree++) {
     const a = -degree * DEG;
     const len = degree % 10 === 0 ? 10 : degree % 5 === 0 ? 7 : 3;
-    const x = Math.cos(a), y = Math.sin(a);
+    const x = Math.cos(a),
+      y = Math.sin(a);
     line(ticks, x * 88.4, y * 88.4, x * (88.4 - len), y * (88.4 - len));
     if (degree % 5 === 0) line(ticks, x * 64, y * 64, x * 66, y * 66);
   }
-  engrave(ctx, ticks, 'rgba(210,227,193,.95)', .65);
+  engrave(ctx, ticks, 'rgba(210,227,193,.95)', 0.65);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = '5px Arial, sans-serif';
@@ -77,7 +78,7 @@ function protractor(ctx) {
   center.arc(0, 0, 3, 0, 2 * Math.PI);
   line(center, 0, -7, 0, 6);
   line(center, -7, 0, 7, 0);
-  engrave(ctx, center, '#c7dabc', .85);
+  engrave(ctx, center, '#c7dabc', 0.85);
   ctx.restore();
 }
 
@@ -96,13 +97,13 @@ function setSquare(ctx) {
   frame.lineTo(177, -80);
   frame.closePath();
   ctx.save();
-  ctx.translate(.9, 2.1);
+  ctx.translate(0.9, 2.1);
   engrave(ctx, frame, 'rgba(21,38,27,.6)', 2.4);
   ctx.restore();
   const amber = ctx.createLinearGradient(55, 0, 185, -95);
   amber.addColorStop(0, 'rgba(212,165,76,.64)');
-  amber.addColorStop(.32, 'rgba(239,209,131,.75)');
-  amber.addColorStop(.58, 'rgba(210,170,87,.73)');
+  amber.addColorStop(0.32, 'rgba(239,209,131,.75)');
+  amber.addColorStop(0.58, 'rgba(210,170,87,.73)');
   amber.addColorStop(1, 'rgba(244,217,150,.82)');
   ctx.fillStyle = amber;
   ctx.fill(frame, 'evenodd');
@@ -114,7 +115,7 @@ function setSquare(ctx) {
   line(bevel, 8, -2.6, 188.5, -105);
   line(bevel, 56, -12.7, 178.6, -12.7);
   line(bevel, 178.6, -12.7, 178.6, -82.5);
-  engrave(ctx, bevel, 'rgba(118,89,39,.78)', .7);
+  engrave(ctx, bevel, 'rgba(118,89,39,.78)', 0.7);
 
   const marks = new Path2D();
   for (let i = 0; i <= 66; i++) {
@@ -127,7 +128,7 @@ function setSquare(ctx) {
     const length = i % 10 === 0 ? 7 : i % 5 === 0 ? 5 : 2.6;
     line(marks, 190.3, y, 190.3 - length, y);
   }
-  engrave(ctx, marks, 'rgba(83,66,33,.96)', .8);
+  engrave(ctx, marks, 'rgba(83,66,33,.96)', 0.8);
   ctx.fillStyle = 'rgba(72,58,30,.96)';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -155,7 +156,7 @@ export function drawGeometry(canvas) {
     setSquare(ctx);
     ctx.restore();
     if (width < 140) {
-      const margin = ctx.createLinearGradient(0, 0, width * .23, 0);
+      const margin = ctx.createLinearGradient(0, 0, width * 0.23, 0);
       margin.addColorStop(0, 'transparent');
       margin.addColorStop(1, '#000');
       ctx.globalCompositeOperation = 'destination-in';

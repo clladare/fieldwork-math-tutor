@@ -10,7 +10,8 @@ let touchBoard = null;
 
 function cleanColor(value) {
   return typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)
-    ? value : DEFAULT_INK;
+    ? value
+    : DEFAULT_INK;
 }
 
 function midpoint(a, b) {
@@ -55,15 +56,17 @@ function segmentDistanceSquared(point, a, b) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const lengthSquared = dx * dx + dy * dy;
-  const t = lengthSquared ? Math.max(0, Math.min(1,
-    ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSquared)) : 0;
+  const t = lengthSquared
+    ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSquared))
+    : 0;
   return (a.x + t * dx - point.x) ** 2 + (a.y + t * dy - point.y) ** 2;
 }
 
 function hitStroke(stroke, point, radius) {
   const limit = (radius + stroke.width / 2) ** 2;
-  return stroke.points.some((end, i, points) =>
-    segmentDistanceSquared(point, points[Math.max(0, i - 1)], end) <= limit);
+  return stroke.points.some(
+    (end, i, points) => segmentDistanceSquared(point, points[Math.max(0, i - 1)], end) <= limit
+  );
 }
 
 export class InkBoard {
@@ -82,24 +85,40 @@ export class InkBoard {
     const options = { signal: this.events.signal, passive: false };
     canvas.style.touchAction = 'none';
     canvas.style.userSelect = 'none';
-    canvas.addEventListener('pointerdown', e => this.start(e), options);
-    canvas.addEventListener('pointermove', e => this.move(e), options);
-    canvas.addEventListener('pointerup', e => this.end(e), options);
+    canvas.addEventListener('pointerdown', (e) => this.start(e), options);
+    canvas.addEventListener('pointermove', (e) => this.move(e), options);
+    canvas.addEventListener('pointerup', (e) => this.end(e), options);
     for (const name of ['pointercancel', 'lostpointercapture']) {
-      canvas.addEventListener(name, e => { if (this.active?.id === e.pointerId) this.cancel(); }, options);
+      canvas.addEventListener(
+        name,
+        (e) => {
+          if (this.active?.id === e.pointerId) this.cancel();
+        },
+        options
+      );
     }
-    canvas.addEventListener('contextmenu', e => e.preventDefault(), options);
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault(), options);
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
     window.addEventListener('resize', () => this.resize(), { signal: this.events.signal });
     this.resize();
   }
 
-  setTool(tool) { this.tool = tool === 'eraser' ? 'eraser' : 'pen'; }
-  setColor(color) { this.color = cleanColor(color); }
-  get canUndo() { return this.past.length > 0; }
-  get canRedo() { return this.future.length > 0; }
-  hasInk() { return this.strokes.length > 0; }
+  setTool(tool) {
+    this.tool = tool === 'eraser' ? 'eraser' : 'pen';
+  }
+  setColor(color) {
+    this.color = cleanColor(color);
+  }
+  get canUndo() {
+    return this.past.length > 0;
+  }
+  get canRedo() {
+    return this.future.length > 0;
+  }
+  hasInk() {
+    return this.strokes.length > 0;
+  }
 
   resize() {
     const { width, height } = this.canvas.getBoundingClientRect();
@@ -108,8 +127,11 @@ export class InkBoard {
     const dpr = Math.min(window.devicePixelRatio || 1, 4096 / width, 4096 / height);
     const pixelWidth = Math.max(1, Math.round(width * dpr));
     const pixelHeight = Math.max(1, Math.round(height * dpr));
-    const changed = this.width !== width || this.height !== height ||
-      this.canvas.width !== pixelWidth || this.canvas.height !== pixelHeight;
+    const changed =
+      this.width !== width ||
+      this.height !== height ||
+      this.canvas.width !== pixelWidth ||
+      this.canvas.height !== pixelHeight;
     if (!changed) return;
     this.width = width;
     this.height = height;
@@ -137,8 +159,14 @@ export class InkBoard {
     if (!this.width || !this.height) return;
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    this.ctx.setTransform(this.canvas.width / this.width * this.scale, 0, 0,
-      this.canvas.height / this.height * this.scale, 0, 0);
+    this.ctx.setTransform(
+      (this.canvas.width / this.width) * this.scale,
+      0,
+      0,
+      (this.canvas.height / this.height) * this.scale,
+      0,
+      0
+    );
     for (const stroke of this.strokes) paintStroke(this.ctx, stroke);
     if (this.active?.stroke) paintStroke(this.ctx, this.active.stroke, false);
   }
@@ -153,19 +181,33 @@ export class InkBoard {
   }
 
   start(event) {
-    const penEraser = event.pointerType === 'pen' && (event.button === 5 || (event.buttons & 32) !== 0);
+    const penEraser =
+      event.pointerType === 'pen' && (event.button === 5 || (event.buttons & 32) !== 0);
     if (event.button !== 0 && !penEraser) return;
     if (event.pointerType === 'pen') {
       recentPenTime = performance.now();
       touchBoard?.cancel();
     }
-    if (this.active || (event.pointerType === 'touch' && (touchBoard || penBoard || performance.now() - recentPenTime < 600))) return;
+    if (
+      this.active ||
+      (event.pointerType === 'touch' &&
+        (touchBoard || penBoard || performance.now() - recentPenTime < 600))
+    )
+      return;
     event.preventDefault();
     this.resize();
     const initialPoint = this.point(event, this.canvas.getBoundingClientRect());
     const erasing = penEraser || this.tool === 'eraser';
-    const stroke = erasing ? null : { color: this.color, width: 2.85 / this.scale, points: [initialPoint] };
-    this.active = { id: event.pointerId, type: event.pointerType, before: this.strokes, stroke, last: initialPoint };
+    const stroke = erasing
+      ? null
+      : { color: this.color, width: 2.85 / this.scale, points: [initialPoint] };
+    this.active = {
+      id: event.pointerId,
+      type: event.pointerType,
+      before: this.strokes,
+      stroke,
+      last: initialPoint,
+    };
     if (event.pointerType === 'pen') penBoard = this;
     if (event.pointerType === 'touch') touchBoard = this;
     this.canvas.setPointerCapture(event.pointerId);
@@ -178,7 +220,8 @@ export class InkBoard {
     if (this.active?.id !== event.pointerId) return;
     event.preventDefault();
     const rect = this.canvas.getBoundingClientRect();
-    for (const sample of event.getCoalescedEvents?.() || []) this.append(this.point(sample, rect, this.active.last.p));
+    for (const sample of event.getCoalescedEvents?.() || [])
+      this.append(this.point(sample, rect, this.active.last.p));
     this.append(this.point(event, rect, this.active.last.p));
   }
 
@@ -202,7 +245,7 @@ export class InkBoard {
     for (let step = 1; step <= steps && remaining.length; step++) {
       const t = step / steps;
       const at = { x: last.x + t * (point.x - last.x), y: last.y + t * (point.y - last.y) };
-      remaining = remaining.filter(stroke => !hitStroke(stroke, at, radius));
+      remaining = remaining.filter((stroke) => !hitStroke(stroke, at, radius));
     }
     if (remaining.length !== this.strokes.length) {
       this.strokes = remaining;
@@ -280,7 +323,9 @@ export class InkBoard {
 
   serialize() {
     return this.strokes.map(({ color, width, points }) => ({
-      color, width, points: points.map(({ x, y, p }) => ({ x, y, p })),
+      color,
+      width,
+      points: points.map(({ x, y, p }) => ({ x, y, p })),
     }));
   }
 
@@ -289,8 +334,13 @@ export class InkBoard {
     this.strokes = [];
     for (const source of Array.isArray(strokes) ? strokes : []) {
       if (!Array.isArray(source?.points)) continue;
-      const points = source.points.filter(pt => pt && Number.isFinite(pt.x) && Number.isFinite(pt.y))
-        .map(({ x, y, p }) => ({ x: Math.max(0, x), y: Math.max(0, y), p: Number.isFinite(p) ? Math.max(0.08, Math.min(1, p)) : 0.55 }));
+      const points = source.points
+        .filter((pt) => pt && Number.isFinite(pt.x) && Number.isFinite(pt.y))
+        .map(({ x, y, p }) => ({
+          x: Math.max(0, x),
+          y: Math.max(0, y),
+          p: Number.isFinite(p) ? Math.max(0.08, Math.min(1, p)) : 0.55,
+        }));
       if (!points.length) continue;
       const width = Number.isFinite(source.width) ? Math.max(0.1, source.width) : 2.85;
       this.strokes.push({ color: cleanColor(source.color), width, points });

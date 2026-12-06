@@ -5,16 +5,24 @@ import { gradeSkills } from './curriculum.js';
 export const TUTOR_MODEL = 'openai:openai/gpt-5.4-mini';
 
 const PROGRESS_PREFIX = 'fieldwork-progress-v1:';
-const skillLabels = new Set(Array.from({ length: 8 }, (_, i) => gradeSkills(i + 1))
-  .flat().map(skill => skill.label));
+const skillLabels = new Set(
+  Array.from({ length: 8 }, (_, i) => gradeSkills(i + 1))
+    .flat()
+    .map((skill) => skill.label)
+);
 
 const reviewFormat = {
-  name: 'math_work_review', type: 'json_schema', strict: true,
+  name: 'math_work_review',
+  type: 'json_schema',
+  strict: true,
   schema: {
-    type: 'object', additionalProperties: false,
+    type: 'object',
+    additionalProperties: false,
     properties: {
       correct: { type: ['boolean', 'null'] },
-      answerRead: { type: 'string' }, feedback: { type: 'string' }, nextStep: { type: 'string' },
+      answerRead: { type: 'string' },
+      feedback: { type: 'string' },
+      nextStep: { type: 'string' },
     },
     required: ['correct', 'answerRead', 'feedback', 'nextStep'],
   },
@@ -23,16 +31,27 @@ const reviewFormat = {
 function sdk() {
   const puter = globalThis.puter;
   if (!puter?.auth || !puter?.ai) {
-    throw new Error('The sign-in service could not load. Check your connection and reload the page.');
+    throw new Error(
+      'The sign-in service could not load. Check your connection and reload the page.'
+    );
   }
   return puter;
 }
 
 function safeServiceError(error, fallback) {
-  const details = [error?.code, error?.error?.code, error?.error?.message,
-    error?.message, error?.error, error?.msg, error?.status, error?.statusCode,
-    typeof error === 'string' ? error : ''].filter(value =>
-      typeof value === 'string' || typeof value === 'number').join(' ');
+  const details = [
+    error?.code,
+    error?.error?.code,
+    error?.error?.message,
+    error?.message,
+    error?.error,
+    error?.msg,
+    error?.status,
+    error?.statusCode,
+    typeof error === 'string' ? error : '',
+  ]
+    .filter((value) => typeof value === 'string' || typeof value === 'number')
+    .join(' ');
   if (/popup_blocked|popup.+block/i.test(details)) {
     return new Error('Allow the Puter sign-in popup in your browser, then click Sign in again.');
   }
@@ -40,10 +59,14 @@ function safeServiceError(error, fallback) {
     return new Error('The sign-in window closed before sign-in finished. You can try again.');
   }
   if (/verification_required/i.test(details)) {
-    return new Error('Puter needs you to finish account verification before you can use AI review.');
+    return new Error(
+      'Puter needs you to finish account verification before you can use AI review.'
+    );
   }
   if (/402|quota|payment|allowance|insufficient|funds|usage.limit/i.test(details)) {
-    return new Error('Puter reports that your AI allowance is unavailable. Check your Puter usage or continue in guest practice.');
+    return new Error(
+      'Puter reports that your AI allowance is unavailable. Check your Puter usage or continue in guest practice.'
+    );
   }
   if (/429|rate.limit|too.many/i.test(details)) {
     return new Error('The tutor is receiving too many requests. Wait a moment and try again.');
@@ -57,7 +80,10 @@ function safeServiceError(error, fallback) {
 async function getProfile(auth) {
   const user = await auth.getUser();
   if (typeof user?.uuid !== 'string' || !user.uuid) throw new Error('Missing profile');
-  return { id: user.uuid, name: typeof user.username === 'string' && user.username ? user.username : 'Student' };
+  return {
+    id: user.uuid,
+    name: typeof user.username === 'string' && user.username ? user.username : 'Student',
+  };
 }
 
 export async function existingUser() {
@@ -66,7 +92,10 @@ export async function existingUser() {
   try {
     return await getProfile(auth);
   } catch (error) {
-    throw safeServiceError(error, 'Your profile could not be loaded. Check your connection and try again.');
+    throw safeServiceError(
+      error,
+      'Your profile could not be loaded. Check your connection and try again.'
+    );
   }
 }
 
@@ -93,8 +122,13 @@ function progressStore() {
 }
 
 export async function saveProgress(deviceId, record) {
-  if (typeof deviceId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(deviceId) ||
-      !record || typeof record !== 'object' || Array.isArray(record)) {
+  if (
+    typeof deviceId !== 'string' ||
+    !/^[A-Za-z0-9_-]{1,100}$/.test(deviceId) ||
+    !record ||
+    typeof record !== 'object' ||
+    Array.isArray(record)
+  ) {
     throw new Error('The progress update could not be saved.');
   }
   const kv = progressStore();
@@ -106,9 +140,16 @@ export async function loadProgress() {
   const kv = progressStore();
   const items = await kv.list(PROGRESS_PREFIX + '*', true);
   if (!Array.isArray(items)) throw new Error('Your saved progress could not be loaded.');
-  return items.filter(item => typeof item?.key === 'string' && item.key.startsWith(PROGRESS_PREFIX) &&
-    item.value && typeof item.value === 'object' && !Array.isArray(item.value))
-    .map(item => ({ deviceId: item.key.slice(PROGRESS_PREFIX.length), record: item.value }));
+  return items
+    .filter(
+      (item) =>
+        typeof item?.key === 'string' &&
+        item.key.startsWith(PROGRESS_PREFIX) &&
+        item.value &&
+        typeof item.value === 'object' &&
+        !Array.isArray(item.value)
+    )
+    .map((item) => ({ deviceId: item.key.slice(PROGRESS_PREFIX.length), record: item.value }));
 }
 
 async function ask(messages, outputFormat) {
@@ -119,10 +160,19 @@ async function ask(messages, outputFormat) {
     const deadline = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error('tutor_timeout')), 150000);
     });
-    const response = await Promise.race([puter.ai.chat(messages, false, {
-      model: TUTOR_MODEL, fallback: false, refusalFallback: false, outputFormat,
-      stream: false, normalize: true, reasoning_effort: 'low', max_tokens: 1400,
-    }), deadline]);
+    const response = await Promise.race([
+      puter.ai.chat(messages, false, {
+        model: TUTOR_MODEL,
+        fallback: false,
+        refusalFallback: false,
+        outputFormat,
+        stream: false,
+        normalize: true,
+        reasoning_effort: 'low',
+        max_tokens: 1400,
+      }),
+      deadline,
+    ]);
     if (response?.error) throw response.error;
     const content = response?.message?.content;
     if (typeof content !== 'string' || !content.trim() || content.length > 10000) {
@@ -133,7 +183,10 @@ async function ask(messages, outputFormat) {
     if (error?.message === 'tutor_timeout') {
       throw new Error('The tutor took too long to reply. Your score is unchanged. You can retry.');
     }
-    throw safeServiceError(error, 'The tutor could not finish this request. Your score is unchanged. Please try again.');
+    throw safeServiceError(
+      error,
+      'The tutor could not finish this request. Your score is unchanged. Please try again.'
+    );
   } finally {
     clearTimeout(timer);
   }
@@ -154,15 +207,22 @@ function smallText(value, limit) {
 
 function problemDetails(problem) {
   return {
-    grade: problem.grade, skill: problem.skillLabel || problem.skill,
-    question: problem.prompt, expression: problem.expression || '',
+    grade: problem.grade,
+    skill: problem.skillLabel || problem.skill,
+    question: problem.prompt,
+    expression: problem.expression || '',
   };
 }
 
 function imagePart(data) {
-  if (typeof data !== 'string' || !/^data:image\/png;base64,[a-z0-9+/]+=*$/i.test(data) ||
-      data.length > 6_666_690) {
-    throw new Error('The drawing could not be attached. Your score is unchanged. Try submitting the board again.');
+  if (
+    typeof data !== 'string' ||
+    !/^data:image\/png;base64,[a-z0-9+/]+=*$/i.test(data) ||
+    data.length > 6_666_690
+  ) {
+    throw new Error(
+      'The drawing could not be attached. Your score is unchanged. Try submitting the board again.'
+    );
   }
   return { type: 'image_url', image_url: { url: data, detail: 'high' } };
 }
@@ -170,21 +230,31 @@ function imagePart(data) {
 // This is a companion to the canonical problem printed on the page. It cannot
 // replace the question, change the level, or change its machine-checked key.
 export async function presentProblem({ problem, mode, context = {} }) {
-  const setup = mode === 'quiz' ?
-    'This is placement. Invite the student to show how they know, without giving a hint.' :
-    'Invite the student to try one way to organize their thinking that suits this skill. If they have struggled with it more than once, suggest a simpler representation or first move for this problem. Draw on their progress without stating counts.';
-  const reviewed = Number.isSafeInteger(context?.skillReviewed) ?
-    Math.max(0, context.skillReviewed) : 0;
-  const correct = Number.isSafeInteger(context?.skillCorrect) ?
-    Math.min(reviewed, Math.max(0, context.skillCorrect)) : 0;
+  const setup =
+    mode === 'quiz'
+      ? 'This is placement. Invite the student to show how they know, without giving a hint.'
+      : 'Invite the student to try one way to organize their thinking that suits this skill. If they have struggled with it more than once, suggest a simpler representation or first move for this problem. Draw on their progress without stating counts.';
+  const reviewed = Number.isSafeInteger(context?.skillReviewed)
+    ? Math.max(0, context.skillReviewed)
+    : 0;
+  const correct = Number.isSafeInteger(context?.skillCorrect)
+    ? Math.min(reviewed, Math.max(0, context.skillCorrect))
+    : 0;
   const progress = { skillReviewed: reviewed, skillCorrect: correct };
   if (skillLabels.has(context?.previousSkill) && typeof context.previousWasCorrect === 'boolean') {
     progress.previousSkill = context.previousSkill;
     progress.previousWasCorrect = context.previousWasCorrect;
   }
   const response = await ask([
-    { role: 'system', content: 'You are a warm, precise math tutor. The student already sees the exact question. Speak directly to the student in a single short sentence at their reading level. Do not repeat the problem, give its answer, add numbers, or introduce a new math task. Return plain text only.' },
-    { role: 'user', content: JSON.stringify({ problem: problemDetails(problem), progress, task: setup }) },
+    {
+      role: 'system',
+      content:
+        'You are a warm, precise math tutor. The student already sees the exact question. Speak directly to the student in a single short sentence at their reading level. Do not repeat the problem, give its answer, add numbers, or introduce a new math task. Return plain text only.',
+    },
+    {
+      role: 'user',
+      content: JSON.stringify({ problem: problemDetails(problem), progress, task: setup }),
+    },
   ]);
   if (!smallText(response, 260)) throw new Error('The tutor could not introduce this question.');
   return response;
@@ -200,29 +270,62 @@ const reviewInstructions = [
   'Return only one JSON object: {"correct":true|false|null,"answerRead":"transcription or empty","feedback":"one or two short sentences","nextStep":"one short actionable sentence"}. Use plain text, age-appropriate language, no Markdown.',
 ].join(' ');
 
-export async function reviewWork({ problem, workImage, answerImage, typedAnswer,
-  hasWork = Boolean(workImage), hasAnswer = Boolean(answerImage), mode = 'practice' }) {
+export async function reviewWork({
+  problem,
+  workImage,
+  answerImage,
+  typedAnswer,
+  hasWork = Boolean(workImage),
+  hasAnswer = Boolean(answerImage),
+  mode = 'practice',
+}) {
   const typed = typeof typedAnswer === 'string' ? typedAnswer.trim() : '';
   if (typed.length > 1000) throw new Error('Please keep your final answer under 1,000 characters.');
   if (!typed && !hasAnswer) {
-    return { correct: null, answerRead: '', feedback: 'Your final answer box is empty.',
-      nextStep: 'Write or type your final answer, then check it again.' };
+    return {
+      correct: null,
+      answerRead: '',
+      feedback: 'Your final answer box is empty.',
+      nextStep: 'Write or type your final answer, then check it again.',
+    };
   }
-  const details = { ...problemDetails(problem), mode, referenceAnswer: String(problem.answer),
-    referenceSteps: problem.steps, typedFinalAnswer: typed, workingAttached: hasWork,
-    finalAnswerImageAttached: hasAnswer };
+  const details = {
+    ...problemDetails(problem),
+    mode,
+    referenceAnswer: String(problem.answer),
+    referenceSteps: problem.steps,
+    typedFinalAnswer: typed,
+    workingAttached: hasWork,
+    finalAnswerImageAttached: hasAnswer,
+  };
   const parts = [{ type: 'text', text: JSON.stringify(details) }];
   if (hasAnswer) parts.push({ type: 'text', text: 'Final answer box:' }, imagePart(answerImage));
   if (hasWork) parts.push({ type: 'text', text: 'Working area:' }, imagePart(workImage));
-  const result = readJson(await ask([
-    { role: 'system', content: reviewInstructions },
-    { role: 'user', content: parts },
-  ], reviewFormat));
-  const valid = result && [true, false, null].includes(result.correct) &&
-    typeof result.answerRead === 'string' && result.answerRead.length <= 500 &&
+  const result = readJson(
+    await ask(
+      [
+        { role: 'system', content: reviewInstructions },
+        { role: 'user', content: parts },
+      ],
+      reviewFormat
+    )
+  );
+  const valid =
+    result &&
+    [true, false, null].includes(result.correct) &&
+    typeof result.answerRead === 'string' &&
+    result.answerRead.length <= 500 &&
     (result.correct === null || result.answerRead.trim().length > 0) &&
-    smallText(result.feedback, 1200) && smallText(result.nextStep, 550);
-  if (!valid) throw new Error('The tutor returned an incomplete review. Your score is unchanged. Please submit again.');
-  return { correct: result.correct, answerRead: result.answerRead.trim(),
-    feedback: result.feedback.trim(), nextStep: result.nextStep.trim() };
+    smallText(result.feedback, 1200) &&
+    smallText(result.nextStep, 550);
+  if (!valid)
+    throw new Error(
+      'The tutor returned an incomplete review. Your score is unchanged. Please submit again.'
+    );
+  return {
+    correct: result.correct,
+    answerRead: result.answerRead.trim(),
+    feedback: result.feedback.trim(),
+    nextStep: result.nextStep.trim(),
+  };
 }

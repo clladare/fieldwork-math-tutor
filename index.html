@@ -1,83 +1,246 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#203e32">
-  <meta name="description" content="A personal math practice desk with a handwriting board, an OpenAI tutor, and adaptive placement.">
-  <title>Fieldwork · Math tutor</title>
-  <link rel="icon" href="./assets/mark.svg" type="image/svg+xml">
-  <link rel="preload" href="./assets/dm-serif.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="./styles.css">
-  <script type="module" src="./app.js"></script>
-</head>
-<body>
-  <header class="masthead">
-    <div class="mast-inner">
-      <a class="brand" href="./" aria-label="Fieldwork Math Tutor home"><img src="./assets/mark.svg" width="38" height="38" alt=""><span>Fieldwork</span><span class="brand-type">Math tutor</span></a>
-      <nav aria-label="Main navigation">
-        <button id="practice-nav" class="nav-link current"><i data-icon="book"></i>Practice</button>
-        <button id="quiz-nav" class="nav-link"><i data-icon="compass"></i>Placement quiz</button>
-        <button id="progress-nav" class="nav-link"><i data-icon="chart"></i>Progress</button>
-      </nav>
-      <button id="account" class="account"><i data-icon="user"></i><span id="account-name">Sign in</span></button>
-    </div>
-  </header>
-  <main>
-    <div class="desk-heading">
-      <div><div class="section-kicker"><span class="kicker-line"></span> Student workspace</div><h1 id="page-title">Practice desk</h1></div>
-      <div class="level-control"><i data-icon="layers"></i><label for="grade">Practice level</label><span class="select-wrap"><select id="grade" aria-label="Practice grade"></select><i data-icon="chevron"></i></span></div>
-    </div>
-    <div class="workspace">
-      <div class="main-column">
-        <section class="problem-card" aria-labelledby="problem-title">
-          <canvas id="geometry" aria-hidden="true"></canvas>
-          <div class="problem-content"><div class="problem-kicker"><span class="tiny-star">✦</span><span id="problem-number">Problem 01</span><span class="small-rule"></span><span id="skill"></span></div>
-          <h2 id="problem-title"></h2><p id="problem-expression" class="expression"></p></div>
-        </section>
-
-        <section class="board-card panel" id="board-card" aria-labelledby="board-title">
-          <div class="board-titlebar"><h2 id="board-title"><i data-icon="board"></i>Whiteboard</h2><button id="expand" class="icon-btn" aria-label="Expand whiteboard" title="Expand whiteboard"><i data-icon="expand"></i></button></div>
-          <div class="board-area" id="work-area">
-            <canvas id="work-canvas" aria-label="Work whiteboard. Draw your steps with a mouse, touch, or pen."></canvas>
-            <span class="canvas-placeholder" id="work-placeholder">Show your work here…</span>
-          </div>
-          <div class="toolbar" role="group" aria-label="Whiteboard tools">
-            <button class="tool selected" id="pen" aria-pressed="true"><i data-icon="pen"></i>Pen</button>
-            <button class="tool" id="eraser" aria-pressed="false"><i data-icon="eraser"></i>Eraser</button>
-            <span class="vertical-rule"></span>
-            <div class="swatches" role="group" aria-label="Pen color">
-              <button class="swatch chosen" data-color="#263e34" style="--swatch:#263e34" aria-pressed="true" aria-label="Forest green ink" title="Forest green ink"></button>
-              <button class="swatch" data-color="#3569a5" style="--swatch:#3569a5" aria-pressed="false" aria-label="Blue ink" title="Blue ink"></button>
-              <button class="swatch" data-color="#aa543b" style="--swatch:#aa543b" aria-pressed="false" aria-label="Terracotta ink" title="Terracotta ink"></button>
-            </div>
-            <div class="history-tools"><button class="icon-btn" id="undo" aria-label="Undo work stroke" title="Undo"><i data-icon="undo"></i></button><button class="icon-btn" id="redo" aria-label="Redo work stroke" title="Redo"><i data-icon="redo"></i></button><span class="vertical-rule"></span><button class="icon-btn" id="clear-work" aria-label="Clear work board" title="Clear board"><i data-icon="trash"></i></button></div>
-          </div>
-        </section>
-
-        <section class="answer-card panel" aria-labelledby="answer-heading">
-          <div class="answer-header"><h2 id="answer-heading"><i data-icon="box"></i>Final answer</h2><div class="segmented" role="group" aria-label="Answer input method"><button id="draw-mode" aria-pressed="true" class="on"><i data-icon="pen"></i>Write</button><button id="type-mode" aria-pressed="false"><i data-icon="keyboard"></i>Type</button></div></div>
-          <div id="answer-area" class="answer-area"><canvas id="answer-canvas" aria-label="Handwritten final answer box"></canvas><span class="canvas-placeholder" id="answer-placeholder">Write your answer here…</span><div class="answer-tools"><button id="undo-answer" class="icon-btn" aria-label="Undo answer stroke" title="Undo answer stroke"><i data-icon="undo"></i></button><button id="clear-answer" class="icon-btn" aria-label="Clear handwritten answer" title="Clear answer"><i data-icon="trash"></i></button></div></div>
-          <input id="typed" class="typed" type="text" autocomplete="off" spellcheck="false" maxlength="160" placeholder="Type your final answer…" aria-label="Typed final answer" hidden>
-          <div class="submit-row"><span id="submit-help">Put only your final result in this box.</span><button id="retry" class="outline-btn" hidden>Revise answer</button><button id="review" class="primary"><i data-icon="check"></i><span>Check my work</span></button></div>
-        </section>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#203e32" />
+    <meta
+      name="description"
+      content="A personal math practice desk with a handwriting board, an OpenAI tutor, and adaptive placement."
+    />
+    <title>Fieldwork · Math tutor</title>
+    <link rel="icon" href="./assets/mark.svg" type="image/svg+xml" />
+    <link rel="preload" href="./assets/dm-serif.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="mast-inner">
+        <a class="brand" href="./" aria-label="Fieldwork Math Tutor home"
+          ><img src="./assets/mark.svg" width="38" height="38" alt="" /><span>Fieldwork</span
+          ><span class="brand-type">Math tutor</span></a
+        >
+        <nav aria-label="Main navigation">
+          <button id="practice-nav" class="nav-link current">
+            <i data-icon="book"></i>Practice
+          </button>
+          <button id="quiz-nav" class="nav-link"><i data-icon="compass"></i>Placement quiz</button>
+          <button id="progress-nav" class="nav-link"><i data-icon="chart"></i>Progress</button>
+        </nav>
+        <button id="account" class="account">
+          <i data-icon="user"></i><span id="account-name">Sign in</span>
+        </button>
       </div>
-      <aside class="rail">
-        <section class="notebook panel" aria-labelledby="tutor-heading">
-          <div class="notebook-header"><span class="tutor-mark"><i data-icon="spark"></i></span><div><h2 id="tutor-heading">Tutor notes</h2><span id="tutor-status">Practice guide</span></div></div>
-          <div id="notes" aria-live="polite" aria-atomic="true"><div class="note-kicker" id="note-label">Getting started</div><h3 id="note-title">Let’s work it out.</h3><p id="note-text">Use the whiteboard to show your thinking, then write your final answer in the box below.</p><p id="note-step" hidden></p></div>
-          <button class="hint-btn" id="hint"><i data-icon="bulb"></i><span>Get a hint</span></button>
-        </section>
-        <section class="record panel" aria-labelledby="record-title"><div class="rail-heading"><i data-icon="chart"></i><h2 id="record-title">Practice record</h2></div>
-          <div class="metrics"><div><strong id="count-reviewed">0</strong><span>Reviewed</span></div><div><strong id="count-correct">0</strong><span>Correct</span></div></div>
-          <div class="record-foot"><span class="level-dots" id="level-dots" aria-hidden="true"></span><span id="level-caption">Grade 3 practice</span></div>
-        </section>
-        <button class="quiz-tile" id="quiz-tile"><span class="quiz-icon"><i data-icon="compass"></i></span><span><strong id="quiz-tile-title">Find your level</strong><small id="quiz-tile-text">Take the placement quiz</small></span><i data-icon="chevron" class="side-chevron"></i></button>
-      </aside>
-    </div>
-  </main>
-  <dialog id="dialog" aria-labelledby="dialog-title"><div class="dialog-body"><button class="icon-btn close-dialog" id="dialog-close" aria-label="Close"><i data-icon="close"></i></button><div id="dialog-content"></div></div></dialog>
-  <div id="toast" role="status" aria-live="polite"></div>
-  <noscript>Enable JavaScript to use the math tutor.</noscript>
-</body>
+    </header>
+    <main>
+      <div class="desk-heading">
+        <div>
+          <div class="section-kicker"><span class="kicker-line"></span> Student workspace</div>
+          <h1 id="page-title">Practice desk</h1>
+        </div>
+        <div class="level-control">
+          <i data-icon="layers"></i><label for="grade">Practice level</label
+          ><span class="select-wrap"
+            ><select id="grade" aria-label="Practice grade"></select
+            ><i data-icon="chevron"></i
+          ></span>
+        </div>
+      </div>
+      <div class="workspace">
+        <div class="main-column">
+          <section class="problem-card" aria-labelledby="problem-title">
+            <canvas id="geometry" aria-hidden="true"></canvas>
+            <div class="problem-content">
+              <div class="problem-kicker">
+                <span class="tiny-star">✦</span><span id="problem-number">Problem 01</span
+                ><span class="small-rule"></span><span id="skill"></span>
+              </div>
+              <h2 id="problem-title"></h2>
+              <p id="problem-expression" class="expression"></p>
+            </div>
+          </section>
+
+          <section class="board-card panel" id="board-card" aria-labelledby="board-title">
+            <div class="board-titlebar">
+              <h2 id="board-title"><i data-icon="board"></i>Whiteboard</h2>
+              <button
+                id="expand"
+                class="icon-btn"
+                aria-label="Expand whiteboard"
+                title="Expand whiteboard"
+              >
+                <i data-icon="expand"></i>
+              </button>
+            </div>
+            <div class="board-area" id="work-area">
+              <canvas
+                id="work-canvas"
+                aria-label="Work whiteboard. Draw your steps with a mouse, touch, or pen."
+              ></canvas>
+              <span class="canvas-placeholder" id="work-placeholder">Show your work here…</span>
+            </div>
+            <div class="toolbar" role="group" aria-label="Whiteboard tools">
+              <button class="tool selected" id="pen" aria-pressed="true">
+                <i data-icon="pen"></i>Pen
+              </button>
+              <button class="tool" id="eraser" aria-pressed="false">
+                <i data-icon="eraser"></i>Eraser
+              </button>
+              <span class="vertical-rule"></span>
+              <div class="swatches" role="group" aria-label="Pen color">
+                <button
+                  class="swatch chosen"
+                  data-color="#263e34"
+                  style="--swatch: #263e34"
+                  aria-pressed="true"
+                  aria-label="Forest green ink"
+                  title="Forest green ink"
+                ></button>
+                <button
+                  class="swatch"
+                  data-color="#3569a5"
+                  style="--swatch: #3569a5"
+                  aria-pressed="false"
+                  aria-label="Blue ink"
+                  title="Blue ink"
+                ></button>
+                <button
+                  class="swatch"
+                  data-color="#aa543b"
+                  style="--swatch: #aa543b"
+                  aria-pressed="false"
+                  aria-label="Terracotta ink"
+                  title="Terracotta ink"
+                ></button>
+              </div>
+              <div class="history-tools">
+                <button class="icon-btn" id="undo" aria-label="Undo work stroke" title="Undo">
+                  <i data-icon="undo"></i></button
+                ><button class="icon-btn" id="redo" aria-label="Redo work stroke" title="Redo">
+                  <i data-icon="redo"></i></button
+                ><span class="vertical-rule"></span
+                ><button
+                  class="icon-btn"
+                  id="clear-work"
+                  aria-label="Clear work board"
+                  title="Clear board"
+                >
+                  <i data-icon="trash"></i>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section class="answer-card panel" aria-labelledby="answer-heading">
+            <div class="answer-header">
+              <h2 id="answer-heading"><i data-icon="box"></i>Final answer</h2>
+              <div class="segmented" role="group" aria-label="Answer input method">
+                <button id="draw-mode" aria-pressed="true" class="on">
+                  <i data-icon="pen"></i>Write</button
+                ><button id="type-mode" aria-pressed="false">
+                  <i data-icon="keyboard"></i>Type
+                </button>
+              </div>
+            </div>
+            <div id="answer-area" class="answer-area">
+              <canvas id="answer-canvas" aria-label="Handwritten final answer box"></canvas
+              ><span class="canvas-placeholder" id="answer-placeholder"
+                >Write your answer here…</span
+              >
+              <div class="answer-tools">
+                <button
+                  id="undo-answer"
+                  class="icon-btn"
+                  aria-label="Undo answer stroke"
+                  title="Undo answer stroke"
+                >
+                  <i data-icon="undo"></i></button
+                ><button
+                  id="clear-answer"
+                  class="icon-btn"
+                  aria-label="Clear handwritten answer"
+                  title="Clear answer"
+                >
+                  <i data-icon="trash"></i>
+                </button>
+              </div>
+            </div>
+            <input
+              id="typed"
+              class="typed"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="160"
+              placeholder="Type your final answer…"
+              aria-label="Typed final answer"
+              hidden
+            />
+            <div class="submit-row">
+              <span id="submit-help">Put only your final result in this box.</span
+              ><button id="retry" class="outline-btn" hidden>Revise answer</button
+              ><button id="review" class="primary">
+                <i data-icon="check"></i><span>Check my work</span>
+              </button>
+            </div>
+          </section>
+        </div>
+        <aside class="rail">
+          <section class="notebook panel" aria-labelledby="tutor-heading">
+            <div class="notebook-header">
+              <span class="tutor-mark"><i data-icon="spark"></i></span>
+              <div>
+                <h2 id="tutor-heading">Tutor notes</h2>
+                <span id="tutor-status">Practice guide</span>
+              </div>
+            </div>
+            <div id="notes" aria-live="polite" aria-atomic="true">
+              <div class="note-kicker" id="note-label">Getting started</div>
+              <h3 id="note-title">Let’s work it out.</h3>
+              <p id="note-text">
+                Use the whiteboard to show your thinking, then write your final answer in the box
+                below.
+              </p>
+              <p id="note-step" hidden></p>
+            </div>
+            <button class="hint-btn" id="hint">
+              <i data-icon="bulb"></i><span>Get a hint</span>
+            </button>
+          </section>
+          <section class="record panel" aria-labelledby="record-title">
+            <div class="rail-heading">
+              <i data-icon="chart"></i>
+              <h2 id="record-title">Practice record</h2>
+            </div>
+            <div class="metrics">
+              <div><strong id="count-reviewed">0</strong><span>Reviewed</span></div>
+              <div><strong id="count-correct">0</strong><span>Correct</span></div>
+            </div>
+            <div class="record-foot">
+              <span class="level-dots" id="level-dots" aria-hidden="true"></span
+              ><span id="level-caption">Grade 3 practice</span>
+            </div>
+          </section>
+          <button class="quiz-tile" id="quiz-tile">
+            <span class="quiz-icon"><i data-icon="compass"></i></span
+            ><span
+              ><strong id="quiz-tile-title">Find your level</strong
+              ><small id="quiz-tile-text">Take the placement quiz</small></span
+            ><i data-icon="chevron" class="side-chevron"></i>
+          </button>
+        </aside>
+      </div>
+    </main>
+    <dialog id="dialog" aria-labelledby="dialog-title">
+      <div class="dialog-body">
+        <button class="icon-btn close-dialog" id="dialog-close" aria-label="Close">
+          <i data-icon="close"></i>
+        </button>
+        <div id="dialog-content"></div>
+      </div>
+    </dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <noscript>Enable JavaScript to use the math tutor.</noscript>
+  </body>
 </html>
