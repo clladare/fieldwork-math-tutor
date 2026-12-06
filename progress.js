@@ -231,6 +231,30 @@ export class Progress {
     void this.upload();
     return true;
   }
+  updateReviewFeedback(problemId, previous, review) {
+    if (typeof review?.correct !== 'boolean' || previous?.correct !== review.correct) return false;
+    for (const [id, record] of Object.entries(read(this.key, {}))) this.merge(id, record);
+    const record = this.records[device];
+    const entry = record?.recent?.find((item) => item.id === problemId);
+    // A practice revision can share a problem ID with the first scored answer.
+    // Only replace comments that still match the original saved review.
+    if (
+      !entry ||
+      entry.correct !== previous.correct ||
+      entry.feedback !== text(previous.feedback, 500) ||
+      entry.nextStep !== text(previous.nextStep, 280)
+    )
+      return false;
+    const feedback = text(review.feedback, 500);
+    const nextStep = text(review.nextStep, 280);
+    if (!feedback || (entry.feedback === feedback && entry.nextStep === nextStep)) return false;
+    entry.feedback = feedback;
+    entry.nextStep = nextStep;
+    record.updated = Math.max(Date.now(), (record.updated ?? 0) + 1);
+    this.store();
+    void this.upload();
+    return true;
+  }
   submit(problem, correct, placement, details = {}) {
     if (typeof correct !== 'boolean' || !problem?.id) return false;
     const saved = read(this.key, {});

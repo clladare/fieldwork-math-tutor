@@ -2,11 +2,17 @@
 
 [Open the practice desk](https://clladare.github.io/fieldwork-math-tutor/)
 
-Sign in with a personal Puter account to practice math from Grade 1 through Calculus BC. Write with a mouse, finger, or pressure-sensitive pen, then write or type the final answer. OpenAI reviews both the answer and the working. Numbered marks on a copy of the submitted board identify readable errors and link to proposed corrections. A step whose location is unclear gets a text correction.
+Sign in with a personal Puter account to practice math from Grade 1 through Calculus BC. Write with a mouse, finger, or pressure-sensitive pen, then write or type the final answer. The tutor reads the final answer separately from the work. For handwritten steps, it can inspect a close-up and see how strokes were added. It checks a suspected mistake before marking the first supported error. A step whose location is unclear gets a text correction. **Recheck written steps** rereads a saved sheet and refreshes its feedback without counting another attempt.
 
 ## Practice and placement
 
 The math track covers 73 skills across 14 levels. Grades 1–8 lead into Algebra I, Geometry, Algebra II, Precalculus, Calculus AB, and Calculus BC. Each problem has a checked solution and worked explanation. Practice can mix skills or repeat a selected skill. A placement quiz can begin at any course, probes missed skills, and ends after five misses, mastery at the top course, or 56 questions. The highest level passed unlocks the next course for practice, and all earlier levels stay available. For example, a saved Grade 8 pass unlocks Algebra I. A learner who has yet to pass Grade 1 starts there. Passing Calculus BC opens the entire track.
+
+## Ask about a step
+
+After a review, choose **Ask about a step** under Tutor notes, or open the question button next to a correction. In practice, you can also select any step from the worked solution. Type a question or record a short explanation. You can edit the voice transcript before sending it. The tutor can revisit the original handwriting, respond to your explanation, and answer follow-up questions about the same step. During placement it gives guidance without disclosing the solution.
+
+Conversations stay with the problem in the current browser tab. When you send a question, the tutor receives that step’s recent exchange and the submitted work. Voice transcription sends the recorded clip through Puter to OpenAI. The app does not save the audio or include these conversations in instructor reports.
 
 ## Timed practice
 
@@ -20,7 +26,7 @@ Puter enforces account-specific storage and the read-only grant to the instructo
 
 ## Accounts and data
 
-GitHub Pages serves the static app. The browser loads Puter when a tester opens sign-in or returns with a connected account. Puter handles authentication and routes the two labeled handwriting images and problem to OpenAI on submission. It also handles the tester’s AI allowance. [Puter usage](https://docs.puter.com/user-pays-model/) · [Account age requirements](https://puter.com/terms)
+GitHub Pages serves the static app. The browser loads Puter when a tester opens sign-in or returns with a connected account. Puter handles authentication and routes the problem and labeled board images to OpenAI on submission. GPT-6.1 Terra reads handwriting. A suspected error in the written steps can trigger a second reading using the same provider. Reviews and rechecks use the tester’s Puter AI allowance. [Puter usage](https://docs.puter.com/user-pays-model/) · [Account age requirements](https://puter.com/terms)
 
 Each tab keeps its current board, marked copy, and feedback in session storage. Private account sync retains aggregate counts, placement, daily skill timing buckets, and recent review feedback. Enrollment shares a bounded summary with the instructor. Raw board images and answer fields stay out of the learning record. A failed review or unreadable answer leaves the score unchanged. Legacy totals and placement carry forward. Historical timings start with the first timed response.
 

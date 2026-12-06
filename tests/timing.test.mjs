@@ -158,6 +158,31 @@ test('a saved graded sheet can recover its last review once without creating ano
   assert.equal(ledger.summary().recent[0].feedback, 'Check the exponent.');
 });
 
+test('rereading the same written steps updates only the matching first review comments', (t) => {
+  mockStorage(t);
+  const ledger = new Progress(null);
+  const sheet = problem('crossed-coefficient', 9, 'linear-models');
+  const previous = { correct: false, feedback: 'Check the coefficient.', nextStep: 'Rewrite it.' };
+  const revised = {
+    correct: false,
+    feedback: 'The coefficient multiplies the variable.',
+    nextStep: 'Divide both sides by that coefficient.',
+  };
+  ledger.submit(sheet, false, null, { ...previous, elapsedMs: 8000 });
+  const before = ledger.summary();
+  assert.equal(
+    ledger.updateReviewFeedback(sheet.id, previous, { ...revised, correct: true }),
+    false,
+  );
+  assert.equal(ledger.updateReviewFeedback(sheet.id, previous, revised), true);
+  assert.equal(ledger.updateReviewFeedback(sheet.id, previous, revised), false);
+  const after = new Progress(null).summary();
+  assert.deepEqual(after.recent, [
+    { ...before.recent[0], feedback: revised.feedback, nextStep: revised.nextStep },
+  ]);
+  assert.deepEqual({ ...after, recent: [] }, { ...before, recent: [] });
+});
+
 test('historical placements resolve at read time and new pass evidence survives a reload', (t) => {
   mockStorage(t);
   const stamp = 123456;

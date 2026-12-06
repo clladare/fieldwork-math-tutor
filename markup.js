@@ -56,7 +56,7 @@ function createMark(bounds, number, description) {
 
 // Render a frozen submission, never the live ink canvas. All text is also
 // present in the ordered list so interpreting coordinates is optional.
-export function renderMarkup(container, workImage, annotations) {
+export function renderMarkup(container, workImage, annotations, onAsk) {
   container.replaceChildren();
   const notes = cleanAnnotations(annotations);
   container.hidden = !notes.length;
@@ -79,6 +79,13 @@ export function renderMarkup(container, workImage, annotations) {
     const observed = element('span', 'markup-observed', note.observed);
     const fix = element('p', 'markup-correction', note.correction);
     item.append(observed, fix);
+    if (onAsk) {
+      const ask = element('button', 'markup-toggle', 'Ask about this step');
+      ask.type = 'button';
+      ask.setAttribute('aria-label', 'Ask about correction ' + number);
+      ask.addEventListener('click', () => onAsk(note, index));
+      item.append(ask);
+    }
     list.append(item);
     if (note.bounds) overlay.append(createMark(note.bounds, number, item));
   }

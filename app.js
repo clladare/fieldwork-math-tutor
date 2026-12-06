@@ -17,6 +17,8 @@ import { QuestionTimer, bindQuestionTimer } from './timing.js';
 import { renderMarkup } from './markup.js';
 import { renderTrends } from './trends.js';
 import { createRosterController } from './roster-view.js';
+import { askAboutStep, transcribeQuestion } from './discussion.js';
+import { createDiscussion, markDiscussionTarget } from './discussion-view.js';
 
 const welcome = {
   label: 'Getting started',
@@ -60,6 +62,19 @@ const bound = (n, max = MAX_LEVEL) => Math.min(max, Math.max(1, Math.round(Numbe
 const timer = new QuestionTimer();
 let timerBinding;
 let preferences = { timed: false, skills: {} };
+const discussion = createDiscussion({
+  container: $('discussion'),
+  getSheet: () => (user && current?.review ? current : null),
+  getWork: () =>
+    workBoard.hasInk()
+      ? { workImage: workBoard.toDataURL(), workEvidence: workBoard.reviewEvidence() }
+      : {},
+  persist: capture,
+  ask: askAboutStep,
+  transcribe: transcribeQuestion,
+});
+const askAboutMark = (annotation, index) =>
+  discussion.open(markDiscussionTarget(annotation, index));
 const roster = createRosterController({
   getUser: () => user,
   getSummary: () => ledger.summary(),
@@ -241,9 +256,11 @@ function render() {
     : 'Take the placement quiz';
   $('hint').hidden = !!q || reviewed;
   $('view-marks').hidden = !current.review?.annotations?.length;
-  $('mark-previous').hidden =
-    !reviewed || Array.isArray(current.review.annotations) || !workBoard.hasInk();
+  $('mark-previous').hidden = !reviewed || !workBoard.hasInk();
   $('mark-previous').disabled = busy;
+  $('mark-previous').querySelector('span').textContent =
+    reviewed && busy ? 'Rereading your steps…' : 'Recheck written steps';
+  $('retry').disabled = busy;
   $('hint').disabled = busy;
   $('hint').querySelector('span').textContent = current.hinted ? 'Read hint again' : 'Get a hint';
   $('review').disabled = busy;
@@ -272,8 +289,10 @@ function render() {
     $(id).disabled = busy || ((id === 'draw-mode' || id === 'type-mode') && reviewed);
   metrics();
   paintInkState();
+  discussion.refresh();
 }
 function installDesk(d, requestIntro = false) {
+  discussion.reset();
   requestNumber++;
   restoring = true;
   current = d;
@@ -295,7 +314,7 @@ function installDesk(d, requestIntro = false) {
         }
       : welcome);
   changeNote(n.label, n.title, n.text, n.step);
-  renderMarkup($('review-markup'), d.reviewImage, d.review?.annotations);
+  renderMarkup($('review-markup'), d.reviewImage, d.review?.annotations, askAboutMark);
   restoring = false;
   render();
   capture();
@@ -339,8 +358,15 @@ function showFeedback() {
   if (box.top < 0 || box.bottom > innerHeight)
     $('tutor-heading').scrollIntoView({ block: 'center' });
 }
+function displayReview(result) {
+  current.review = result;
+  const title = result.correct ? 'That’s correct.' : 'Let’s revisit that.';
+  const transcript = result.answerRead ? 'I read your answer as “' + result.answerRead + '”. ' : '';
+  renderMarkup($('review-markup'), current.reviewImage, result.annotations, askAboutMark);
+  changeNote('OpenAI review', title, transcript + result.feedback, result.nextStep);
+}
 function submitFeedback(result) {
-  const { correct, answerRead, feedback, nextStep } = result;
+  const { correct, feedback, nextStep } = result;
   if (correct === null) {
     resumeEditing();
     changeNote('Needs clarification', 'Let’s read that again.', feedback, nextStep);
@@ -367,12 +393,7 @@ function submitFeedback(result) {
   }
   current.awaitingRetry = false;
   timer.setPaused('review', false);
-  current.review = result;
-  const label = 'OpenAI review';
-  const title = correct ? 'That’s correct.' : 'Let’s revisit that.';
-  const transcript = answerRead ? 'I read your answer as “' + answerRead + '”. ' : '';
-  renderMarkup($('review-markup'), current.reviewImage, result.annotations);
-  changeNote(label, title, transcript + feedback, nextStep);
+  displayReview(result);
   render();
   capture();
   if (current.quiz?.done) placementResult();
@@ -420,6 +441,7 @@ async function checkWork() {
       mode: current.mode,
       typedAnswer: typed,
       workImage,
+      workEvidence: hasWork ? workBoard.reviewEvidence() : null,
       hasWork,
       hasAnswer: drawing,
       answerImage: drawing ? answerBoard.toDataURL() : null,
@@ -562,6 +584,7 @@ function progressDialog() {
 }
 function useProfile(profile) {
   capture();
+  discussion.reset();
   ledger.active = false;
   user = profile;
   ledger = new Progress(profile);
@@ -651,7 +674,7 @@ function openAccount() {
   showDialog(
     'Student sign-in',
     'Connect your tutor',
-    '<p>Use your own Puter account to save your practice level, skills, and response times across devices.</p><p>Checking your work sends the problem and submitted boards to Puter and OpenAI for review. Joining an instructor’s roster shares your learning summary and recent feedback with that instructor.</p><small>Puter is for ages 13 and up, subject to local age rules. AI requests use your account’s allowance. <a href="https://docs.puter.com/user-pays-model/" target="_blank" rel="noreferrer">Usage details</a> · <a href="https://puter.com/terms" target="_blank" rel="noreferrer">Terms</a></small><p id="sign-message" role="status"></p><div class="dialog-actions"><button class="primary" id="sign-in" disabled>Connecting…</button></div>'
+    '<p>Use your own Puter account to save your practice level, skills, and response times across devices.</p><p>Checking your work sends the problem and submitted boards to Puter and OpenAI. The tutor can reread the handwriting to verify a correction. Joining an instructor’s roster shares your learning summary and recent feedback with that instructor.</p><small>Puter is for ages 13 and up, subject to local age rules. Each reading uses your account’s AI allowance. <a href="https://docs.puter.com/user-pays-model/" target="_blank" rel="noreferrer">Usage details</a> · <a href="https://puter.com/terms" target="_blank" rel="noreferrer">Terms</a></small><p id="sign-message" role="status"></p><div class="dialog-actions"><button class="primary" id="sign-in" disabled>Connecting…</button></div>'
   );
   const button = $('sign-in');
   function prepare() {
@@ -751,6 +774,7 @@ $('typed').onkeydown = (e) => {
 };
 $('review').onclick = checkWork;
 $('retry').onclick = () => {
+  discussion.reset();
   current.review = null;
   current.reviewImage = null;
   renderMarkup($('review-markup'), null, []);
@@ -809,8 +833,12 @@ function showMarks() {
 $('view-marks').onclick = showMarks;
 $('mark-previous').onclick = async () => {
   if (!user || busy || !current.review || !workBoard.hasInk()) return;
-  const workImage = workBoard.toDataURL(),
-    drawn = current.answerMode === 'draw' && answerBoard.hasInk();
+  const sheet = current;
+  const previous = sheet.review;
+  const workImage = workBoard.toDataURL();
+  // This action rechecks the steps leading to the already recorded final answer.
+  const submitted = sheet.answerMode === 'type' ? $('typed').value : previous.answerRead;
+  const drawn = !submitted && answerBoard.hasInk();
   busy = true;
   render();
   try {
@@ -818,17 +846,27 @@ $('mark-previous').onclick = async () => {
       problem: current.problem,
       mode: current.mode,
       workImage,
+      workEvidence: workBoard.reviewEvidence(),
       hasWork: true,
       answerImage: drawn ? answerBoard.toDataURL() : null,
       hasAnswer: drawn,
-      typedAnswer: current.answerMode === 'type' ? $('typed').value : '',
+      typedAnswer: submitted || '',
     });
-    current.review.annotations = review.annotations ?? [];
-    current.reviewImage = current.review.annotations.length ? workImage : null;
-    renderMarkup($('review-markup'), current.reviewImage, current.review.annotations);
-    if (current.review.annotations.length) showMarks();
-    else toast('The tutor did not identify a written step to mark.');
+    if (current !== sheet) return;
+    if (review.correct !== previous.correct) {
+      toast(
+        'The new reading disagrees about the final answer. Your saved review is still available.'
+      );
+      return;
+    }
+    current.reviewImage = review.annotations?.length ? workImage : null;
+    discussion.reset();
+    displayReview({ ...review, answerRead: previous.answerRead || review.answerRead });
+    if (ledger.updateReviewFeedback(sheet.problem.id, previous, current.review))
+      void roster.publish();
     capture();
+    if (review.annotations?.length) showMarks();
+    else showFeedback();
   } catch (error) {
     toast(error.message);
   } finally {

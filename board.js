@@ -69,6 +69,121 @@ function hitStroke(stroke, point, radius) {
   );
 }
 
+function strokeExtent(stroke) {
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity;
+  for (const p of stroke.points) {
+    const radius = widthAt(stroke, p) / 2;
+    left = Math.min(left, p.x - radius);
+    top = Math.min(top, p.y - radius);
+    right = Math.max(right, p.x + radius);
+    bottom = Math.max(bottom, p.y + radius);
+  }
+  return { left, top, right, bottom };
+}
+
+function union(a, b) {
+  return {
+    left: Math.min(a.left, b.left),
+    top: Math.min(a.top, b.top),
+    right: Math.max(a.right, b.right),
+    bottom: Math.max(a.bottom, b.bottom),
+  };
+}
+
+function padded(box, margin, page) {
+  return {
+    left: Math.max(page.left, box.left - margin),
+    top: Math.max(page.top, box.top - margin),
+    right: Math.min(page.right, box.right + margin),
+    bottom: Math.min(page.bottom, box.bottom + margin),
+  };
+}
+
+function overlaps(a, b) {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+// A return to an earlier mark is a useful place to show a before/after view.
+// This measures only geometry and order. The same intersection can occur in an
+// ordinary digit, a plus, a strike-through, a fraction, or a diagram.
+function revisitedRegion(strokes, boxes) {
+  let best;
+  for (let i = Math.max(2, strokes.length - 140); i < strokes.length; i++) {
+    const current = strokes[i];
+    const first = current.points[0],
+      last = current.points.at(-1);
+    const length = Math.hypot(last.x - first.x, last.y - first.y);
+    if (length < current.width * 2) continue;
+    // A stroke whose path doubles back on itself (such as a looped numeral)
+    // should not be approximated by its endpoint chord for the intersection test.
+    let travelled = 0;
+    for (let k = 1; k < current.points.length && travelled <= length * 1.12; k++) {
+      travelled += Math.hypot(
+        current.points[k].x - current.points[k - 1].x,
+        current.points[k].y - current.points[k - 1].y
+      );
+    }
+    if (travelled > length * 1.12) continue;
+    let region = boxes[i],
+      oldest = i,
+      hits = 0;
+    const side = (p) => (last.x - first.x) * (p.y - first.y) - (last.y - first.y) * (p.x - first.x);
+    for (let j = Math.max(0, i - 180); j < i; j++) {
+      if (!overlaps(boxes[i], boxes[j])) continue;
+      const points = strokes[j].points;
+      const step = Math.max(1, Math.floor(points.length / 40));
+      let a = points[0],
+        sa = side(a);
+      for (let k = 1; k < points.length; k += step) {
+        const b = points[Math.min(k + step - 1, points.length - 1)],
+          sb = side(b);
+        if (sa < 0 !== sb < 0) {
+          const t = sa / (sa - sb);
+          const cross = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
+          const along =
+            ((cross.x - first.x) * (last.x - first.x) + (cross.y - first.y) * (last.y - first.y)) /
+            length ** 2;
+          if (along > 0.05 && along < 0.95) {
+            region = union(region, boxes[j]);
+            oldest = Math.min(oldest, j);
+            hits++;
+            break;
+          }
+        }
+        a = b;
+        sa = sb;
+      }
+    }
+    if (!hits) continue;
+    const score = Math.min(18, i - oldest) + Math.min(hits, 3) * 2;
+    if (!best || score > best.score) best = { region, index: i, score };
+  }
+  return best;
+}
+
+function drawEvidencePanel(ctx, strokes, boxes, through, crop, x, y, w, h, maxZoom) {
+  const width = crop.right - crop.left,
+    height = crop.bottom - crop.top;
+  const zoom = Math.min(maxZoom, w / width, h / height);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.translate(x + (w - width * zoom) / 2, y + (h - height * zoom) / 2);
+  ctx.scale(zoom, zoom);
+  ctx.translate(-crop.left, -crop.top);
+  // Clip in drawing coordinates as well, so unequal frame aspect ratios never
+  // reveal neighboring ink outside the declared crop.
+  ctx.beginPath();
+  ctx.rect(crop.left, crop.top, width, height);
+  ctx.clip();
+  for (let i = 0; i < through; i++) if (overlaps(boxes[i], crop)) paintStroke(ctx, strokes[i]);
+  ctx.restore();
+}
+
 // The guide adds rulers to a copy of the exported PNG. Its 0–1000 axes describe
 // the original white image only. The UI always shows the clean original PNG.
 export async function prepareReviewGuide(workImage) {
@@ -451,6 +566,122 @@ export class InkBoard {
     context.fillRect(0, 0, exported.width, exported.height);
     context.drawImage(this.canvas, 0, 0, exported.width, exported.height);
     return exported.toDataURL('image/png');
+  }
+
+  // A supplementary high-resolution view of the same submitted, retained ink.
+  // Pen order is already part of legacy vector drafts. An erased/undone stroke
+  // is intentionally absent from every panel, just as it is on the student's page.
+  reviewEvidence() {
+    const count = this.strokes.length;
+    if (!count || this.active || !this.width || !this.height) return null;
+    const scale = this.scale;
+    const page = { left: 0, top: 0, right: this.width / scale, bottom: this.height / scale };
+    const boxes = this.strokes.map(strokeExtent);
+    const crop = padded(boxes.reduce(union), 5 / scale, page);
+    const width = crop.right - crop.left,
+      height = crop.bottom - crop.top;
+    if (!(width > 0 && height > 0)) return null;
+    const normalized = (box) => ({
+      left: Math.floor((box.left / page.right) * 1000),
+      top: Math.floor((box.top / page.bottom) * 1000),
+      right: Math.ceil((box.right / page.right) * 1000),
+      bottom: Math.ceil((box.bottom / page.bottom) * 1000),
+    });
+    const region = revisitedRegion(this.strokes, boxes);
+    const detail = region
+      ? padded(
+          region.region,
+          Math.max(
+            12 / scale,
+            Math.min(
+              90 / scale,
+              Math.max(
+                region.region.right - region.region.left,
+                region.region.bottom - region.region.top
+              )
+            )
+          ),
+          crop
+        )
+      : crop;
+    // The exact before/after frames are shown for a return to existing ink. If
+    // none is located, evenly spaced prefixes give an ordinary drawing timeline.
+    const cuts =
+      count === 1
+        ? []
+        : [
+            ...new Set(
+              region
+                ? [region.index, region.index + 1, count]
+                : [Math.max(1, Math.round(count / 3)), Math.round((2 * count) / 3), count]
+            ),
+          ];
+    const zoom = Math.min(4 * scale, 1000 / width, 450 / height);
+    const panelHeight = Math.max(44, Math.ceil(height * zoom));
+    const canvas = document.createElement('canvas');
+    const gutter = 12;
+    canvas.width = Math.max(cuts.length ? 660 : 175, Math.ceil(width * zoom) + 2 * gutter);
+    const frameWidth = (canvas.width - (cuts.length + 1) * gutter) / Math.max(1, cuts.length);
+    const detailHeight = Math.max(
+      60,
+      Math.min(
+        180,
+        Math.ceil((frameWidth * (detail.bottom - detail.top)) / (detail.right - detail.left))
+      )
+    );
+    const detailTop = panelHeight + 83;
+    canvas.height = cuts.length ? detailTop + detailHeight + gutter : panelHeight + 43;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.font = '15px sans-serif';
+    ctx.fillStyle = '#293a45';
+    ctx.fillText('Submitted ink', gutter, 21);
+    drawEvidencePanel(
+      ctx,
+      this.strokes,
+      boxes,
+      count,
+      crop,
+      gutter,
+      29,
+      canvas.width - 2 * gutter,
+      panelHeight,
+      zoom
+    );
+    if (cuts.length) {
+      const position = normalized(detail);
+      ctx.fillStyle = '#eef2f4';
+      ctx.fillRect(0, detailTop - 48, canvas.width, 48);
+      ctx.fillStyle = '#293a45';
+      ctx.font = '14px sans-serif';
+      ctx.fillText(
+        `Same region over time · page x ${position.left}–${position.right}, y ${position.top}–${position.bottom}`,
+        gutter,
+        detailTop - 28
+      );
+      for (const [i, through] of cuts.entries()) {
+        const x = gutter + i * (frameWidth + gutter);
+        ctx.fillText(`Through stroke ${through} of ${count}`, x, detailTop - 7);
+        drawEvidencePanel(
+          ctx,
+          this.strokes,
+          boxes,
+          through,
+          detail,
+          x + 2,
+          detailTop + 2,
+          frameWidth - 4,
+          detailHeight - 4,
+          6 * scale
+        );
+        ctx.strokeStyle = '#c0cbd1';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x, detailTop, frameWidth, detailHeight);
+      }
+    }
+    return { image: canvas.toDataURL('image/png'), bounds: normalized(crop), strokeCount: count };
   }
 
   destroy() {
