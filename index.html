@@ -12,6 +12,10 @@
     <link rel="icon" href="./assets/mark.svg" type="image/svg+xml" />
     <link rel="preload" href="./assets/dm-serif.ttf" as="font" type="font/ttf" crossorigin />
     <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./markup.css" />
+    <link rel="stylesheet" href="./trends.css" />
+    <link rel="stylesheet" href="./roster.css" />
+    <link rel="stylesheet" href="./desk.css" />
     <script type="module" src="./app.js"></script>
   </head>
   <body>
@@ -21,19 +25,37 @@
           ><img src="./assets/mark.svg" width="38" height="38" alt="" /><span>Fieldwork</span
           ><span class="brand-type">Math tutor</span></a
         >
-        <nav aria-label="Main navigation">
+        <nav id="navigation" aria-label="Main navigation" hidden>
           <button id="practice-nav" class="nav-link current">
             <i data-icon="book"></i>Practice
           </button>
           <button id="quiz-nav" class="nav-link"><i data-icon="compass"></i>Placement quiz</button>
           <button id="progress-nav" class="nav-link"><i data-icon="chart"></i>Progress</button>
+          <button id="admin-nav" class="nav-link" hidden><i data-icon="user"></i>Instructor</button>
         </nav>
         <button id="account" class="account">
           <i data-icon="user"></i><span id="account-name">Sign in</span>
         </button>
       </div>
     </header>
-    <main>
+    <main id="login-gate">
+      <section class="welcome-panel">
+        <div class="welcome-copy">
+          <p class="section-kicker"><span class="kicker-line"></span>Fieldwork math tutor</p>
+          <h1>Your practice desk</h1>
+          <p>
+            Work through math by hand, get feedback on each step, and pick up where you left off.
+            Practice runs from Grade 1 through Calculus BC.
+          </p>
+          <button id="login-start" class="primary">
+            <i data-icon="user"></i>Sign in to practice
+          </button>
+          <p class="login-status" id="login-status" role="status"></p>
+        </div>
+        <div class="welcome-art" aria-hidden="true"><canvas id="welcome-geometry"></canvas></div>
+      </section>
+    </main>
+    <main id="desk" hidden>
       <div class="desk-heading">
         <div>
           <div class="section-kicker"><span class="kicker-line"></span> Student workspace</div>
@@ -46,6 +68,18 @@
             ><i data-icon="chevron"></i
           ></span>
         </div>
+      </div>
+      <div class="practice-settings" id="practice-settings">
+        <label class="skill-control" for="practice-skill"
+          >Practice skill
+          <select id="practice-skill"></select
+        ></label>
+        <button id="toggle-timed" class="outline-btn" aria-pressed="false">
+          <i data-icon="clock"></i><span>Timed practice</span>
+        </button>
+        <span class="clock-chip" id="clock-chip" hidden
+          ><i data-icon="clock"></i><span id="time-display">0:00</span></span
+        >
       </div>
       <div class="workspace">
         <div class="main-column">
@@ -132,6 +166,12 @@
             </div>
           </section>
 
+          <section
+            id="review-markup"
+            class="panel"
+            aria-label="Tutor whiteboard corrections"
+            hidden
+          ></section>
           <section class="answer-card panel" aria-labelledby="answer-heading">
             <div class="answer-header">
               <h2 id="answer-heading"><i data-icon="box"></i>Final answer</h2>
@@ -204,6 +244,12 @@
               </p>
               <p id="note-step" hidden></p>
             </div>
+            <button class="hint-btn" id="view-marks" hidden>
+              <i data-icon="board"></i>View marked work
+            </button>
+            <button class="hint-btn" id="mark-previous" hidden>
+              <i data-icon="pen"></i>Mark this work
+            </button>
             <button class="hint-btn" id="hint">
               <i data-icon="bulb"></i><span>Get a hint</span>
             </button>

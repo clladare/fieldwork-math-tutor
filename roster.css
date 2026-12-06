@@ -1,0 +1,112 @@
+dialog:has(.roster-view) {
+  width: min(43rem, calc(100% - 2rem));
+  max-width: calc(100% - 2rem);
+  max-height: calc(100dvh - 2rem);
+}
+.roster-view h3 {
+  font-family: var(--serif);
+  font-size: 1.35rem;
+  margin: 1.4rem 0 0.6rem;
+}
+.roster-view h4 {
+  margin: 0.9rem 0 0.3rem;
+}
+.roster-view label,
+.roster-view small {
+  display: block;
+}
+.roster-view small {
+  line-height: 1.5;
+}
+.roster-status {
+  color: var(--muted);
+  font-size: 0.94rem;
+}
+.roster-students {
+  display: grid;
+  gap: 0.4rem;
+  margin: 1rem 0 1.5rem;
+}
+.roster-person {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--green);
+  font: inherit;
+  font-weight: 650;
+  text-align: left;
+  min-height: 2.8rem;
+  padding: 0.7rem 1rem;
+}
+.roster-person:hover,
+.roster-person:focus-visible {
+  background: var(--sage);
+}
+.roster-form-row,
+.roster-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  margin: 0.5rem 0;
+}
+.roster-form-row input {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font: inherit;
+  padding: 0.65rem;
+  min-width: 9rem;
+  flex: 1;
+  width: 100%;
+}
+.roster-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-block: 1px solid var(--line);
+  padding: 1rem 0;
+  gap: 1rem;
+}
+.roster-stats strong {
+  display: block;
+  font: 1.35rem var(--serif);
+}
+.roster-stats span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.875rem;
+  margin-top: 0.35rem;
+}
+.roster-reviews {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.roster-reviews li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8rem;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding: 0.65rem 0;
+}
+.roster-reviews strong {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.roster-notes ul {
+  padding-left: 1.25rem;
+}
+.roster-notes li {
+  margin-bottom: 0.5rem;
+}
+.roster-notes button {
+  margin-top: 0.75rem;
+}
+#roster-status:empty,
+#enroll-status:empty {
+  display: none;
+}
+.enrollment-view p,
+.roster-view p {
+  overflow-wrap: anywhere;
+}

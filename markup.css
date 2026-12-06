@@ -1,0 +1,115 @@
+.markup-panel {
+  color: var(--ink, #202d26);
+  background: var(--panel, #fffefa);
+  border: 1px solid var(--line, #d9ded2);
+  border-radius: 13px;
+  overflow: hidden;
+}
+.markup-header {
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.markup-title {
+  margin: 0;
+  font-size: 1.16rem;
+}
+.markup-toggle {
+  border: 1px solid #bac6b7;
+  color: #334f3d;
+  padding: 4px 9px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.84rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.markup-figure {
+  position: relative;
+  margin: 0;
+  overflow: hidden;
+  border-block: 1px solid #e0e4d9;
+  background: white;
+}
+.markup-image {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.markup-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.markup-overlay[hidden] {
+  display: none;
+}
+.markup-box {
+  box-sizing: border-box;
+  position: absolute;
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  border: 2px solid #a04422;
+  border-radius: 3px;
+  background: rgba(236, 171, 95, 0.1);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.markup-box:hover,
+.markup-box:focus-visible {
+  background: rgba(236, 171, 95, 0.23);
+  z-index: 1;
+}
+.markup-pin {
+  position: absolute;
+  left: -2px;
+  bottom: 100%;
+  display: grid;
+  place-items: center;
+  padding: 0 3px;
+  min-width: 17px;
+  height: 17px;
+  line-height: 1;
+  border-radius: 3px 3px 0 0;
+  color: white;
+  background: #8f3c20;
+  font-size: 12px;
+  font-weight: 750;
+}
+.markup-pin.below-top {
+  top: 0;
+  bottom: auto;
+}
+.markup-pin.near-right {
+  left: auto;
+  right: -2px;
+}
+.markup-list {
+  margin: 0;
+  padding: 0 16px 1px 39px;
+}
+.markup-item {
+  padding: 10px 0;
+}
+.markup-item + .markup-item {
+  border-top: 1px solid var(--line, #d9ded2);
+}
+.markup-item::marker {
+  color: #8f3c20;
+  font-weight: 750;
+}
+.markup-item:focus {
+  outline-offset: -2px;
+}
+.markup-observed {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.markup-correction {
+  margin: 3px 0 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}

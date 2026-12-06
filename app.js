@@ -1,9 +1,20 @@
 import { InkBoard } from './board.js';
-import { makeProblem, checkAnswer, newQuiz, advanceQuiz } from './curriculum.js';
+import {
+  makeProblem,
+  newQuiz,
+  advanceQuiz,
+  gradeSkills,
+  MAX_LEVEL,
+  levelLabel,
+} from './curriculum.js';
 import { existingUser, signIn, signOut, presentProblem, reviewWork } from './tutor.js';
 import { Progress, read, write } from './progress.js';
 import { $, fillIcons, showDialog, escapeHtml as esc, loadSdk, toast } from './ui.js';
 import { drawGeometry } from './geometry.js';
+import { QuestionTimer, bindQuestionTimer } from './timing.js';
+import { renderMarkup } from './markup.js';
+import { renderTrends } from './trends.js';
+import { createRosterController } from './roster-view.js';
 
 const welcome = {
   label: 'Getting started',
@@ -24,8 +35,19 @@ let note = welcome,
   lastFocus = null;
 const profileId = () => user?.id ?? 'guest';
 const draftKey = () => 'desk:' + profileId();
-const maxGrade = () => ledger.summary().placement?.grade ?? 8;
-const bound = (n, max = 8) => Math.min(max, Math.max(1, Math.round(Number(n) || 3)));
+const maxGrade = () => ledger.summary().placement?.grade ?? MAX_LEVEL;
+const bound = (n, max = MAX_LEVEL) => Math.min(max, Math.max(1, Math.round(Number(n) || 3)));
+const timer = new QuestionTimer();
+let timerBinding;
+let preferences = { timed: false, skills: {} };
+const roster = createRosterController({
+  getUser: () => user,
+  getSummary: () => ledger.summary(),
+  requestSignIn: () => openAccount(),
+  onRole: (owner) => {
+    $('admin-nav').hidden = !owner;
+  },
+});
 const gradeOptions = (max, selected) =>
   Array.from(
     { length: max },
@@ -34,8 +56,8 @@ const gradeOptions = (max, selected) =>
       (i + 1) +
       '"' +
       (i + 1 === selected ? ' selected' : '') +
-      '>Grade ' +
-      (i + 1) +
+      '>' +
+      esc(levelLabel(i + 1)) +
       '</option>'
   ).join('');
 const validDraft = (d) =>
@@ -44,13 +66,17 @@ const validDraft = (d) =>
   ['practice', 'quiz'].includes(d.mode) &&
   (d.mode !== 'quiz' || (d.quiz?.records && Number.isInteger(d.quiz.count))) &&
   d.problem.grade >= 1 &&
-  d.problem.grade <= 8;
+  d.problem.grade <= MAX_LEVEL;
 
 function newDesk(grade, quiz = null, sequence = 0, previous = null) {
   grade = bound(quiz?.grade ?? grade);
   const options = quiz
     ? { skill: quiz.skill, sequence: quiz.count, difficulty: quiz.probe ? 'support' : 'standard' }
-    : { sequence, ...(grade === 3 && sequence === 0 ? { skill: 'products' } : {}) };
+    : {
+        sequence,
+        skill:
+          preferences.skills?.[grade] || (grade === 3 && sequence === 0 ? 'products' : undefined),
+      };
   let problem = makeProblem(grade, options);
   for (
     let i = 0;
@@ -77,11 +103,12 @@ function newDesk(grade, quiz = null, sequence = 0, previous = null) {
   };
 }
 function capture() {
-  if (!current || restoring) return;
+  if (!user || !current || restoring) return;
   current.work = workBoard.serialize();
   current.answer = answerBoard.serialize();
   current.typed = $('typed').value;
   current.note = note;
+  current.timing = timer.snapshot();
   write(draftKey(), current, true);
 }
 function changeNote(label, title, text, step = '') {
@@ -103,8 +130,14 @@ function paintInkState() {
   $('clear-answer').disabled = !answerBoard.hasInk() || busy || !!current?.review;
 }
 function onInk() {
+  if (!restoring && !busy && current?.awaitingRetry) resumeEditing();
   paintInkState();
   capture();
+}
+function resumeEditing() {
+  if (!current?.awaitingRetry) return;
+  current.awaitingRetry = false;
+  timer.setPaused('review', false);
 }
 function setTool(tool) {
   workBoard.setTool(tool);
@@ -134,10 +167,10 @@ function metrics() {
   $('level-caption').textContent = q
     ? 'Quiz · ' + q.count + ' reviewed · ' + q.misses + ' of 5 misses'
     : sum.placement
-      ? 'Placed at grade ' + sum.placement.grade
-      : 'Grade ' + current.grade + ' practice';
+      ? 'Placed at ' + levelLabel(sum.placement.grade)
+      : levelLabel(current.grade) + ' practice';
   $('level-dots').innerHTML = Array.from(
-    { length: 8 },
+    { length: MAX_LEVEL },
     (_, i) =>
       '<b class="' + (i < (sum.placement?.grade ?? current.grade) ? 'filled' : '') + '"></b>'
   ).join('');
@@ -151,7 +184,7 @@ function render() {
   $('page-title').textContent = q ? 'Placement quiz' : 'Practice desk';
   $('practice-nav').classList.toggle('current', !q);
   $('quiz-nav').classList.toggle('current', !!q);
-  $('grade').innerHTML = gradeOptions(q ? 8 : maxGrade(), current.grade);
+  $('grade').innerHTML = gradeOptions(q ? MAX_LEVEL : maxGrade(), current.grade);
   $('grade').disabled = !!q || busy;
   document.querySelector('.level-control label').textContent = q
     ? 'Question level'
@@ -163,6 +196,23 @@ function render() {
   $('problem-expression').textContent = current.problem.expression;
   $('problem-expression').hidden = !current.problem.expression;
   document.querySelector('.problem-card').classList.toggle('words', !current.problem.expression);
+  document
+    .querySelector('.problem-card')
+    .classList.toggle('long-expression', (current.problem.expression ?? '').length > 30);
+  $('practice-settings').hidden = !!q;
+  $('practice-skill').innerHTML =
+    '<option value="">Mixed skills</option>' +
+    gradeSkills(current.grade)
+      .map((s) => '<option value="' + esc(s.id) + '">' + esc(s.label) + '</option>')
+      .join('');
+  $('practice-skill').value = preferences.skills?.[current.grade] ?? '';
+  $('practice-skill').disabled = $('toggle-timed').disabled = busy;
+  $('toggle-timed').setAttribute('aria-pressed', String(timer.enabled));
+  $('toggle-timed').querySelector('span').textContent = timer.enabled
+    ? 'Stop timed practice'
+    : 'Timed practice';
+  $('clock-chip').hidden = !timer.enabled;
+  timerBinding?.refresh();
   $('quiz-tile-title').textContent = q ? 'Placement in progress' : 'Find your level';
   $('quiz-tile-text').textContent = q
     ? q.done
@@ -170,6 +220,10 @@ function render() {
       : 'View quiz details'
     : 'Take the placement quiz';
   $('hint').hidden = !!q || reviewed;
+  $('view-marks').hidden = !current.review?.annotations?.length;
+  $('mark-previous').hidden =
+    !reviewed || Array.isArray(current.review.annotations) || !workBoard.hasInk();
+  $('mark-previous').disabled = busy;
   $('hint').disabled = busy;
   $('hint').querySelector('span').textContent = current.hinted ? 'Read hint again' : 'Get a hint';
   $('review').disabled = busy;
@@ -183,11 +237,14 @@ function render() {
           : 'Next problem'
         : 'Check my work';
   $('retry').hidden = !!q || !reviewed || current.review.correct;
-  $('submit-help').textContent = reviewed
-    ? 'Review your tutor notes.'
-    : busy
-      ? 'Your tutor is reading your work.'
-      : 'Put only your final result in this box.';
+  $('submit-help').textContent =
+    reviewed && timer.enabled
+      ? 'Response time · ' + (timer.elapsedMs() / 1000).toFixed(1) + ' s'
+      : reviewed
+        ? 'Review your tutor notes.'
+        : busy
+          ? 'Your tutor is reading your work.'
+          : 'Put only your final result in this box.';
   $('work-canvas').style.pointerEvents = frozen ? 'none' : '';
   $('answer-canvas').style.pointerEvents = frozen ? 'none' : '';
   $('typed').readOnly = frozen;
@@ -200,6 +257,8 @@ function installDesk(d, requestIntro = false) {
   requestNumber++;
   restoring = true;
   current = d;
+  timer.reset(d.timing, !!user && preferences.timed && !d.quiz && !d.firstGraded);
+  if (d.awaitingRetry) timer.setPaused('review', true);
   $('typed').value = d.typed ?? '';
   answerMode(d.answerMode ?? 'draw');
   workBoard.restore(d.work ?? []);
@@ -216,6 +275,7 @@ function installDesk(d, requestIntro = false) {
         }
       : welcome);
   changeNote(n.label, n.title, n.text, n.step);
+  renderMarkup($('review-markup'), d.reviewImage, d.review?.annotations);
   restoring = false;
   render();
   capture();
@@ -261,8 +321,8 @@ function showFeedback() {
 }
 function submitFeedback(result) {
   const { correct, answerRead, feedback, nextStep } = result;
-  const signed = !!user;
   if (correct === null) {
+    resumeEditing();
     changeNote('Needs clarification', 'Let’s read that again.', feedback, nextStep);
     render();
     capture();
@@ -271,20 +331,34 @@ function submitFeedback(result) {
   }
   if (current.quiz) current.quiz = advanceQuiz(current.quiz, current.problem, correct);
   if (!current.firstGraded) {
-    ledger.submit(current.problem, correct, current.quiz?.done ? current.quiz.level : null);
+    ledger.submit(current.problem, correct, current.quiz?.done ? current.quiz.level : null, {
+      elapsedMs: timer.freeze(),
+      mode: current.mode,
+      feedback,
+      nextStep,
+    });
     current.firstGraded = true;
+    void roster.publish();
   }
+  current.awaitingRetry = false;
+  timer.setPaused('review', false);
   current.review = result;
-  const label = signed ? 'OpenAI review' : 'Typed answer check';
+  const label = 'OpenAI review';
   const title = correct ? 'That’s correct.' : 'Let’s revisit that.';
-  const transcript = signed && answerRead ? 'I read your answer as “' + answerRead + '”. ' : '';
+  const transcript = answerRead ? 'I read your answer as “' + answerRead + '”. ' : '';
+  renderMarkup($('review-markup'), current.reviewImage, result.annotations);
   changeNote(label, title, transcript + feedback, nextStep);
   render();
   capture();
   if (current.quiz?.done) placementResult();
+  else if (result.annotations?.length) showMarks();
   else showFeedback();
 }
 async function checkWork() {
+  if (!user) {
+    openAccount();
+    return;
+  }
   if (busy) return;
   if (current.review) {
     if (current.quiz?.done) {
@@ -306,44 +380,26 @@ async function checkWork() {
     if (!drawing) $('typed').focus();
     return;
   }
-  if (drawing && !user) {
-    openAccount(true);
-    return;
-  }
+  current.awaitingRetry = true;
+  timer.setPaused('review', true);
+  capture();
   requestNumber++;
   busy = true;
   render();
   try {
     const problem = current.problem;
-    let result;
-    if (user) {
-      const hasWork = workBoard.hasInk();
-      result = await reviewWork({
-        problem,
-        mode: current.mode,
-        typedAnswer: typed,
-        workImage: hasWork ? workBoard.toDataURL() : null,
-        hasWork,
-        hasAnswer: drawing,
-        answerImage: drawing ? answerBoard.toDataURL() : null,
-      });
-    } else {
-      const correct = checkAnswer(problem, typed);
-      result = {
-        correct,
-        answerRead: typed,
-        feedback: correct
-          ? 'Your typed answer matches the answer key.'
-          : current.quiz
-            ? 'This answer needs another look.'
-            : 'Check this step: ' + problem.steps[0],
-        nextStep: current.quiz
-          ? 'Continue to the next question when you’re ready.'
-          : correct
-            ? 'Try another problem at this grade when you’re ready.'
-            : problem.hint,
-      };
-    }
+    const hasWork = workBoard.hasInk();
+    const workImage = hasWork ? workBoard.toDataURL() : null;
+    const result = await reviewWork({
+      problem,
+      mode: current.mode,
+      typedAnswer: typed,
+      workImage,
+      hasWork,
+      hasAnswer: drawing,
+      answerImage: drawing ? answerBoard.toDataURL() : null,
+    });
+    current.reviewImage = result.correct !== null && result.annotations?.length ? workImage : null;
     busy = false;
     submitFeedback(result);
   } catch (error) {
@@ -398,7 +454,7 @@ function startQuizDialog() {
     'Placement quiz',
     'Find your practice level',
     '<p>Start at a familiar grade. Correct answers across different skills move you up. A missed answer leads to a closer look at that skill.</p><p>The quiz gives you a practice level after five misses, or sooner if you master the top grade.</p><label class="dialog-field" for="quiz-start-grade">Starting grade <select id="quiz-start-grade">' +
-      gradeOptions(8, current.grade) +
+      gradeOptions(MAX_LEVEL, current.grade) +
       '</select></label><small>Your current practice problem will be replaced.</small><div class="dialog-actions"><button class="primary" id="start-quiz">Start quiz</button><button class="outline-btn" id="cancel-quiz">Keep practicing</button></div>'
   );
   $('start-quiz').onclick = () => {
@@ -414,10 +470,10 @@ function startQuizDialog() {
 function placementResult() {
   const q = current.quiz;
   if (!q?.done) return;
-  const grades = q.level > 1 ? 'Grades 1–' + q.level : 'Grade 1';
+  const grades = q.level > 1 ? 'Grade 1 through ' + levelLabel(q.level) : 'Grade 1';
   showDialog(
     'Placement complete',
-    'Practice at grade ' + q.level,
+    'Practice at ' + levelLabel(q.level),
     '<p>You answered ' +
       (q.count - q.misses) +
       ' of ' +
@@ -426,8 +482,8 @@ function placementResult() {
       esc(grades) +
       ' ' +
       (q.level > 1 ? 'are' : 'is') +
-      ' now available for practice.</p><p>This is a starting point based on the skills in this quiz. You can take it again as you learn.</p><div class="dialog-actions"><button class="primary" id="practice-result">Practice grade ' +
-      q.level +
+      ' now available for practice.</p><p>This is a starting point based on the skills in this quiz. You can take it again as you learn.</p><div class="dialog-actions"><button class="primary" id="practice-result">Practice ' +
+      esc(levelLabel(q.level)) +
       '</button><button class="outline-btn" id="result-notes">Review last answer</button></div>'
   );
   $('practice-result').onclick = () => {
@@ -452,10 +508,11 @@ function progressDialog() {
       ' problems reviewed on the first try.</p><p>' +
       esc(
         sum.placement
-          ? 'Your placement is grade ' + sum.placement.grade + '.'
+          ? 'Your placement is ' + levelLabel(sum.placement.grade) + '.'
           : 'Complete a placement quiz to set your practice level.'
       ) +
       '</p>' +
+      '<section id="timing-history"></section>' +
       (items.length
         ? '<ul class="progress-list">' +
           items
@@ -476,30 +533,46 @@ function progressDialog() {
       esc(ledger.syncState) +
       '</small><div class="dialog-actions"><button class="primary" id="close-progress">Back to desk</button></div>'
   );
+  renderTrends($('timing-history'), sum, { level: current.grade });
   $('close-progress').onclick = () => $('dialog').close();
 }
-function useProfile(profile, allowTransfer = false, continueSubmission = false) {
+function useProfile(profile) {
   capture();
-  const prior = current;
   ledger.active = false;
   user = profile;
   ledger = new Progress(profile);
+  preferences = profile
+    ? read('practice-preferences:' + profile.id, { timed: false, skills: {} })
+    : { timed: false, skills: {} };
+  $('desk').hidden = !profile;
+  $('navigation').hidden = !profile;
+  $('login-gate').hidden = !!profile;
+  $('login-status').textContent = '';
+  $('account-name').textContent = profile?.name ?? 'Sign in';
+  $('admin-nav').hidden = true;
+  if (!profile) {
+    restoring = true;
+    workBoard.restore([]);
+    answerBoard.restore([]);
+    $('typed').value = '';
+    current = null;
+    requestNumber++;
+    timer.reset(null, false);
+    renderMarkup($('review-markup'), null, []);
+    $('note-text').textContent = '';
+    $('note-step').textContent = '';
+    restoring = false;
+    void roster.onLogin(null);
+    return;
+  }
   const draft = read(draftKey(), null, true);
-  const handoff =
-    allowTransfer &&
-    !prior?.firstGraded &&
-    (prior?.quiz || prior?.grade <= maxGrade()) &&
-    (prior.work?.length || prior.answer?.length || prior.typed);
-  const newProfileDesk = !handoff && !validDraft(draft);
-  const d =
-    handoff && (continueSubmission || !validDraft(draft))
-      ? { ...prior, note: null }
-      : validDraft(draft)
-        ? draft
-        : newDesk(ledger.summary().placement?.grade ?? 3);
+  const newProfileDesk = !validDraft(draft);
+  const d = validDraft(draft) ? draft : newDesk(ledger.summary().placement?.grade ?? 3);
   installDesk(d, !!profile && !validDraft(draft));
+  void roster.onLogin(profile);
   if (profile)
     void ledger.sync(() => {
+      if (validDraft(draft)) ledger.recoverLastReview(draft);
       const placement = ledger.summary().placement?.grade;
       const untouched =
         newProfileDesk &&
@@ -516,17 +589,23 @@ function useProfile(profile, allowTransfer = false, continueSubmission = false) 
       )
         startPractice(placement);
       else render();
+      void roster.publish();
     });
 }
-function openAccount(fromReview = false) {
+function openAccount() {
   if (user) {
     showDialog(
       'Student account',
       user.name,
-      '<p>Your OpenAI tutor is connected through Puter. Your private progress summary syncs across devices. The current board stays in this tab.</p><small>' +
+      '<p>Your OpenAI tutor is connected through Puter. Your learning record and timed history sync across devices. Your current drawing stays in this tab.</p><p><a href="./account.html" target="_blank" rel="noopener">View account identity</a></p><small>' +
         esc(ledger.syncState) +
-        '</small><div class="dialog-actions"><button class="outline-btn" id="sign-out">Sign out</button></div>'
+        '</small><div class="dialog-actions">' +
+        (roster.isEnrolled()
+          ? '<button class="outline-btn" id="manage-sharing">Manage instructor sharing</button>'
+          : '') +
+        '<button class="outline-btn" id="sign-out">Sign out</button></div>'
     );
+    if ($('manage-sharing')) $('manage-sharing').onclick = () => roster.manageEnrollment();
     $('sign-out').onclick = async () => {
       $('sign-out').disabled = true;
       try {
@@ -535,7 +614,7 @@ function openAccount(fromReview = false) {
         write('connected', false);
         $('dialog').close();
         useProfile(null);
-        toast('Signed out. Guest practice is ready.');
+        toast('Signed out of your practice desk.');
       } catch {
         $('sign-out').disabled = false;
         toast('Sign-out did not finish. Try again.');
@@ -547,9 +626,7 @@ function openAccount(fromReview = false) {
   showDialog(
     'Student sign-in',
     'Connect your tutor',
-    '<p>Sign in with Puter to have OpenAI read your handwriting, review your steps, and remember your practice level across devices.</p><p>Checking your work sends this problem and the submitted boards to Puter and OpenAI. Your progress summary is saved privately with your account.</p><small>Puter is for ages 13 and up, subject to local age rules. AI requests use your account’s allowance. <a href="https://docs.puter.com/user-pays-model/" target="_blank" rel="noreferrer">Usage details</a> · <a href="https://puter.com/terms" target="_blank" rel="noreferrer">Terms</a></small><p id="sign-message" role="status"></p><div class="dialog-actions"><button class="primary" id="sign-in" disabled>Connecting…</button><button class="outline-btn" id="guest">' +
-      (fromReview ? 'Type as guest' : 'Continue as guest') +
-      '</button></div>'
+    '<p>Use your own Puter account to save your practice level, skills, and response times across devices.</p><p>Checking your work sends the problem and submitted boards to Puter and OpenAI for review. Joining an instructor’s roster shares your learning summary and recent feedback with that instructor.</p><small>Puter is for ages 13 and up, subject to local age rules. AI requests use your account’s allowance. <a href="https://docs.puter.com/user-pays-model/" target="_blank" rel="noreferrer">Usage details</a> · <a href="https://puter.com/terms" target="_blank" rel="noreferrer">Terms</a></small><p id="sign-message" role="status"></p><div class="dialog-actions"><button class="primary" id="sign-in" disabled>Connecting…</button></div>'
   );
   const button = $('sign-in');
   function prepare() {
@@ -569,7 +646,7 @@ function openAccount(fromReview = false) {
             if (stamp !== sdkDialog || !$('dialog').open || !button.isConnected) return;
             write('connected', true);
             $('dialog').close();
-            useProfile(profile, true, fromReview);
+            useProfile(profile);
             toast('Tutor connected. Your practice desk is ready.');
           } catch (error) {
             if (button.isConnected) {
@@ -589,14 +666,6 @@ function openAccount(fromReview = false) {
       });
   }
   prepare();
-  $('guest').onclick = () => {
-    $('dialog').close();
-    if (fromReview) {
-      answerMode('type');
-      $('typed').focus();
-      capture();
-    }
-  };
 }
 function expandBoard() {
   expanded = !expanded;
@@ -614,6 +683,7 @@ function expandBoard() {
 }
 fillIcons();
 drawGeometry($('geometry'));
+drawGeometry($('welcome-geometry'));
 workBoard = new InkBoard($('work-canvas'), { onChange: onInk });
 answerBoard = new InkBoard($('answer-canvas'), { onChange: onInk });
 workBoard.setColor('#263e34');
@@ -644,7 +714,10 @@ for (const [id, mode] of [
     capture();
     if (mode === 'type') $('typed').focus();
   };
-$('typed').oninput = capture;
+$('typed').oninput = () => {
+  resumeEditing();
+  capture();
+};
 $('typed').onkeydown = (e) => {
   if (e.key === 'Enter' && !e.isComposing) {
     e.preventDefault();
@@ -654,6 +727,8 @@ $('typed').onkeydown = (e) => {
 $('review').onclick = checkWork;
 $('retry').onclick = () => {
   current.review = null;
+  current.reviewImage = null;
+  renderMarkup($('review-markup'), null, []);
   changeNote('Practice revision', 'Try that step again.', current.problem.hint);
   render();
   capture();
@@ -673,8 +748,8 @@ $('grade').onchange = () => {
   if (!current.review && (workBoard.hasInk() || answerBoard.hasInk() || $('typed').value.trim()))
     confirmChange(
       'Change practice level?',
-      'Starting a different grade replaces this problem and its board.',
-      'Start grade ' + grade,
+      'Starting a different level replaces this problem and its board.',
+      'Start ' + levelLabel(grade),
       () => startPractice(grade)
     );
   else startPractice(grade);
@@ -698,6 +773,72 @@ $('practice-nav').onclick = () => {
 $('quiz-nav').onclick = startQuizDialog;
 $('quiz-tile').onclick = startQuizDialog;
 $('progress-nav').onclick = progressDialog;
+$('admin-nav').onclick = () => roster.showAdmin();
+function showMarks() {
+  const target = $('review-markup');
+  if (target.hidden) return;
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: 'center' });
+}
+$('view-marks').onclick = showMarks;
+$('mark-previous').onclick = async () => {
+  if (!user || busy || !current.review || !workBoard.hasInk()) return;
+  const workImage = workBoard.toDataURL(),
+    drawn = current.answerMode === 'draw' && answerBoard.hasInk();
+  busy = true;
+  render();
+  try {
+    const review = await reviewWork({
+      problem: current.problem,
+      mode: current.mode,
+      workImage,
+      hasWork: true,
+      answerImage: drawn ? answerBoard.toDataURL() : null,
+      hasAnswer: drawn,
+      typedAnswer: current.answerMode === 'type' ? $('typed').value : '',
+    });
+    current.review.annotations = review.annotations ?? [];
+    current.reviewImage = current.review.annotations.length ? workImage : null;
+    renderMarkup($('review-markup'), current.reviewImage, current.review.annotations);
+    if (current.review.annotations.length) showMarks();
+    else toast('The tutor did not identify a written step to mark.');
+    capture();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    busy = false;
+    render();
+  }
+};
+$('login-start').onclick = () => openAccount();
+function changePracticeSettings(action) {
+  if (!user || current.quiz || busy) return;
+  const apply = () => {
+    action();
+    write('practice-preferences:' + user.id, preferences);
+    startPractice(current.grade, current.sequence + 1);
+  };
+  if (!current.review && (workBoard.hasInk() || answerBoard.hasInk() || $('typed').value.trim())) {
+    render();
+    confirmChange(
+      'Start a fresh problem?',
+      'Changing your practice settings starts a new question and resets its clock.',
+      'Start problem',
+      apply
+    );
+  } else apply();
+}
+$('toggle-timed').onclick = () =>
+  changePracticeSettings(() => {
+    preferences.timed = !timer.enabled;
+  });
+$('practice-skill').onchange = () => {
+  const selection = $('practice-skill').value;
+  changePracticeSettings(() => {
+    preferences.skills = { ...preferences.skills, [current.grade]: selection };
+  });
+};
 $('account').onclick = () => openAccount();
 $('dialog-close').onclick = () => $('dialog').close();
 $('dialog').addEventListener('click', (e) => {
@@ -710,13 +851,28 @@ $('dialog').addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && expanded && !$('dialog').open) expandBoard();
 });
-const saved = read(draftKey(), null, true);
-installDesk(validDraft(saved) ? saved : newDesk(ledger.summary().placement?.grade ?? 3));
-if (read('connected', false))
+timerBinding = bindQuestionTimer(timer, { output: $('time-display'), onSave: capture });
+window.addEventListener('hashchange', () => {
+  if (!roster.hasInvite()) return;
+  if (user) roster.acceptInvite();
+  else
+    $('login-status').textContent =
+      'Sign in with your own account to accept your student invitation.';
+});
+if (read('connected', false)) {
+  $('login-status').textContent = 'Restoring your practice desk…';
   loadSdk()
     .then(existingUser)
     .then((profile) => {
       if (profile && !user && !busy) useProfile(profile);
-      else if (!profile) write('connected', false);
+      else if (!profile) {
+        write('connected', false);
+        $('login-status').textContent = 'Sign in to continue.';
+      }
     })
-    .catch(() => toast('Account connection is offline. Guest practice is available.'));
+    .catch(() => {
+      $('login-status').textContent = 'Could not reconnect. Sign in to try again.';
+    });
+} else if (roster.hasInvite())
+  $('login-status').textContent =
+    'Sign in with your own account to accept your student invitation.';

@@ -1,0 +1,436 @@
+import { matchesOwner } from './owner.js';
+import { levelLabel } from './curriculum.js';
+import { $, escapeHtml as esc, showDialog, toast } from './ui.js';
+import { renderTrends } from './trends.js';
+import {
+  inviteFromHash,
+  instructorFromHash,
+  inviteUrl,
+  verifiedAccount,
+  addStudent,
+  listStudents,
+  enrollmentFor,
+  enroll,
+  publishProjection,
+  studentSnapshot,
+  reportProjection,
+  readNotes,
+  refreshNotes,
+  stopSharing,
+} from './roster.js';
+
+function message(error, fallback) {
+  // The SDK occasionally throws objects containing server metadata.
+  return error instanceof Error ? error.message : fallback;
+}
+function dateText(time) {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
+    time
+  );
+}
+function notesHtml(cache) {
+  if (!cache?.report) return '<p>Generate notes from the student’s recent first reviews.</p>';
+  const r = cache.report;
+  return (
+    '<p>' +
+    esc(r.overview) +
+    '</p>' +
+    (r.strengths?.length
+      ? '<h4>Strengths</h4><ul>' +
+        r.strengths.map((s) => '<li>' + esc(s) + '</li>').join('') +
+        '</ul>'
+      : '') +
+    (r.reviewAreas?.length
+      ? '<h4>Recommended review</h4><ul>' +
+        r.reviewAreas
+          .map(
+            (a) =>
+              '<li><strong>' +
+              esc(a.skill) +
+              '</strong><br>' +
+              esc(a.reason) +
+              ' ' +
+              esc(a.practice) +
+              '</li>'
+          )
+          .join('') +
+        '</ul>'
+      : '') +
+    '<small>' +
+    esc(dateText(cache.at)) +
+    ' · ' +
+    Number(cache.sample) +
+    ' recent review' +
+    (cache.sample === 1 ? '' : 's') +
+    ' · ' +
+    Number(cache.reviewed) +
+    ' reviewed at generation</small>'
+  );
+}
+
+export function createRosterController({ getUser, getSummary, requestSignIn, onRole = () => {} }) {
+  let account = null,
+    verifiedOwner = false,
+    enrolled = null,
+    session = 0,
+    page = 0;
+  let publication = Promise.resolve();
+  const validSession = (token, id) =>
+    token === session && id === account && getUser()?.id === account;
+  const currentView = (view, token, id) =>
+    view === page &&
+    validSession(token, id) &&
+    $('dialog')?.open &&
+    Boolean($('dialog-content')?.querySelector('.roster-view,.enrollment-view'));
+  const hasInvite = () => Boolean(inviteFromHash(location.hash));
+  function removeInvite() {
+    if (hasInvite()) history.replaceState(history.state, '', location.pathname + location.search);
+  }
+  function screen(title, html) {
+    showDialog('Instructor roster', title, '<div class="roster-view">' + html + '</div>');
+  }
+  function publish() {
+    const id = account,
+      token = session;
+    if (!id || !enrolled?.handle || verifiedOwner) return Promise.resolve(false);
+    publication = publication
+      .catch(() => {})
+      .then(async () => {
+        if (!validSession(token, id) || !enrolled) return false;
+        return publishProjection(id, getSummary());
+      });
+    // An offline upload can be retried on the next score, sync or sign-in.
+    return publication.catch(() => false);
+  }
+  async function onLogin(profile) {
+    const token = ++session;
+    page++;
+    account = null;
+    verifiedOwner = false;
+    enrolled = null;
+    onRole(false);
+    if ($('dialog-content')?.querySelector('.roster-view,.enrollment-view')) $('dialog').close();
+    if (!profile?.id) {
+      if (hasInvite()) acceptInvite();
+      return;
+    }
+    try {
+      const id = await verifiedAccount(profile.id);
+      if (token !== session || getUser()?.id !== id) return;
+      const owner = await matchesOwner(id);
+      if (token !== session || getUser()?.id !== id) return;
+      account = id;
+      verifiedOwner = owner;
+      onRole(verifiedOwner);
+      const connection = verifiedOwner ? null : await enrollmentFor(id);
+      if (!validSession(token, id)) return;
+      enrolled = connection;
+      if (hasInvite()) acceptInvite();
+      else if (enrolled?.handle) void publish();
+    } catch {
+      if (token === session && hasInvite())
+        showDialog(
+          'Student invitation',
+          'Reconnect your account',
+          '<p>Sign in again to verify your student account, then reopen your invitation.</p>'
+        );
+    }
+  }
+  async function acceptInvite() {
+    const invite = inviteFromHash(location.hash);
+    if (!invite) return;
+    const instructor = instructorFromHash(location.hash);
+    if (!(await matchesOwner(instructor))) {
+      showDialog(
+        'Student invitation',
+        'Check this invitation',
+        '<div class="enrollment-view"><p>This link does not identify the verified instructor. Ask your instructor for a new invitation.</p></div>'
+      );
+      return;
+    }
+    if (verifiedOwner) {
+      showDialog(
+        'Student invitation',
+        'Open with the student’s account',
+        '<div class="enrollment-view"><p>Sign out of the instructor account before accepting a student invitation.</p></div>'
+      );
+      return;
+    }
+    if (enrolled?.id === invite && enrolled?.handle) {
+      removeInvite();
+      void publish();
+      toast('This account is already connected to the instructor.');
+      return;
+    }
+    const signed = Boolean(account);
+    showDialog(
+      'Student invitation',
+      'Connect to the instructor',
+      '<div class="enrollment-view"><p>Your instructor can read your placement, first-review results, tutor feedback and timed skill trends. Your writing boards and submitted answers stay outside this report.</p>' +
+        '<p>Your instructor can use OpenAI to summarize the shared results. You can stop sharing from your account.</p>' +
+        '<p id="enroll-status" role="status"></p><div class="dialog-actions"><button id="accept-invite" class="primary">' +
+        (signed ? 'Share progress with instructor' : 'Sign in to join') +
+        '</button><button id="decline-invite" class="outline-btn">Not now</button></div></div>'
+    );
+    const token = session,
+      id = account,
+      view = ++page;
+    $('decline-invite').onclick = () => {
+      page++;
+      removeInvite();
+      $('dialog').close();
+    };
+    $('accept-invite').onclick = async () => {
+      if (!signed) {
+        $('dialog').close();
+        requestSignIn?.();
+        return;
+      }
+      const button = $('accept-invite'),
+        status = $('enroll-status');
+      button.disabled = true;
+      status.textContent = 'Connecting your account…';
+      try {
+        const entry = await enroll(id, invite, instructor);
+        if (!validSession(token, id)) return;
+        enrolled = entry;
+        const sent = await publish();
+        removeInvite();
+        if (currentView(view, token, id)) $('dialog').close();
+        toast(
+          sent
+            ? 'Connected. Your instructor can view your progress.'
+            : 'Connected. Progress will sync when your account is online.'
+        );
+      } catch (error) {
+        if (!validSession(token, id)) return;
+        status.textContent = message(
+          error,
+          'Puter could not complete the share. Check your connection and try again.'
+        );
+        button.disabled = false;
+      }
+    };
+  }
+  async function showAdmin() {
+    const token = session,
+      id = account,
+      view = ++page;
+    if (!verifiedOwner || !id || getUser()?.id !== id) {
+      toast('Sign in with the instructor account.');
+      return;
+    }
+    screen('Student roster', '<p role="status">Loading students…</p>');
+    try {
+      const students = await listStudents();
+      if (!currentView(view, token, id)) return;
+      screen(
+        'Student roster',
+        '<div class="roster-students"><button class="roster-person" id="roster-self">My account</button>' +
+          students
+            .map(
+              (s) =>
+                '<button class="roster-person" data-student="' +
+                s.id +
+                '">' +
+                esc(s.name) +
+                '</button>'
+            )
+            .join('') +
+          '</div><form id="roster-form"><label for="roster-name">New student name</label><div class="roster-form-row">' +
+          '<input id="roster-name" required maxlength="70" autocomplete="off"><button id="roster-create" class="primary">Create invitation</button></div></form>' +
+          '<p id="roster-status" role="status"></p>'
+      );
+      $('roster-self').onclick = () => detail('self');
+      document
+        .querySelectorAll('.roster-person[data-student]')
+        .forEach((el) => (el.onclick = () => detail(el.dataset.student)));
+      $('roster-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const button = $('roster-create'),
+          status = $('roster-status');
+        button.disabled = true;
+        try {
+          const student = await addStudent($('roster-name').value);
+          if (currentView(view, token, id)) await detail(student.id);
+        } catch (error) {
+          status.textContent = message(error, 'The invitation could not be created. Try again.');
+          button.disabled = false;
+        }
+      };
+    } catch (error) {
+      if (currentView(view, token, id))
+        screen(
+          'Student roster',
+          '<p role="alert">' +
+            esc(message(error, 'Puter could not load the private roster. Reopen it to retry.')) +
+            '</p>'
+        );
+    }
+  }
+  async function detail(studentId) {
+    const token = session,
+      id = account,
+      view = ++page;
+    screen('Student record', '<p role="status">Loading progress…</p>');
+    try {
+      const own = studentId === 'self';
+      if (!(await matchesOwner(await verifiedAccount(id))))
+        throw new Error('Verify your instructor account.');
+      const data = own
+        ? {
+            student: { name: 'My account' },
+            status: 'Your account',
+            summary: reportProjection(getSummary()),
+          }
+        : await studentSnapshot(studentId);
+      const cache = await readNotes(studentId);
+      if (!currentView(view, token, id)) return;
+      const s = data.summary;
+      const link = !own && data.status === 'Invited';
+      const body =
+        '<div class="roster-toolbar"><button id="roster-back" class="outline-btn">All students</button>' +
+        '<button id="roster-reload" class="outline-btn">Refresh progress</button></div>' +
+        '<p class="roster-status">' +
+        esc(data.status) +
+        (data.at ? ' · Updated ' + esc(dateText(data.at)) : '') +
+        '</p>' +
+        (link
+          ? '<label for="roster-invite-url">Private invitation link</label><div class="roster-form-row"><input id="roster-invite-url" readonly>' +
+            '<button class="outline-btn" id="roster-copy">Copy link</button></div><small>Send this link only to this student. The first account to connect claims the invitation.</small>'
+          : '') +
+        (s
+          ? '<div class="roster-stats"><div><strong>' +
+            s.correct +
+            ' / ' +
+            s.reviewed +
+            '</strong><span>First reviews correct</span></div>' +
+            '<div><strong>' +
+            esc(s.placement ? levelLabel(s.placement.grade) : 'Unplaced') +
+            '</strong><span>Practice placement</span></div></div>' +
+            '<h3>Recent reviews</h3>' +
+            (s.recent.length
+              ? '<ul class="roster-reviews">' +
+                s.recent
+                  .slice(0, 6)
+                  .map(
+                    (r) =>
+                      '<li><span>' +
+                      esc(levelLabel(r.grade)) +
+                      ' · ' +
+                      esc(r.skillLabel) +
+                      '<small>' +
+                      esc(r.day) +
+                      '</small></span><strong>' +
+                      (r.correct ? 'Correct' : 'Needs practice') +
+                      '</strong></li>'
+                  )
+                  .join('') +
+                '</ul>'
+              : '<p>New first reviews will appear here.</p>') +
+            '<div id="roster-trends"></div>'
+          : '') +
+        (s || cache
+          ? '<section class="roster-notes"><h3>AI performance notes</h3><div id="roster-note-text">' +
+            notesHtml(cache) +
+            '</div>' +
+            (s?.recent?.length
+              ? '<button class="primary" id="roster-notes">' +
+                (cache ? 'Refresh notes' : 'Generate notes') +
+                '</button>'
+              : '') +
+            '</section>'
+          : '') +
+        '<p id="roster-status" role="status"></p>';
+      screen(data.student.name, body);
+      $('roster-back').onclick = showAdmin;
+      $('roster-reload').onclick = () => detail(studentId);
+      if (link) {
+        const box = $('roster-invite-url');
+        box.value = await inviteUrl(studentId, location.href, id);
+        $('roster-copy').onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(box.value);
+            toast('Invitation link copied.');
+          } catch {
+            box.focus();
+            box.select();
+            toast('Select and copy the invitation link.');
+          }
+        };
+      }
+      if (s && $('roster-trends')) renderTrends($('roster-trends'), s);
+      if ($('roster-notes'))
+        $('roster-notes').onclick = async () => {
+          const button = $('roster-notes'),
+            status = $('roster-status');
+          button.disabled = true;
+          status.textContent = 'Writing notes from recent reviews…';
+          try {
+            const notes = await refreshNotes(studentId, s);
+            if (currentView(view, token, id)) {
+              $('roster-note-text').innerHTML = notesHtml(notes);
+              button.textContent = 'Refresh notes';
+              status.textContent = 'Notes saved in your instructor account.';
+            }
+          } catch (error) {
+            if (currentView(view, token, id))
+              status.textContent = message(error, 'Notes could not be generated. Try again.');
+          } finally {
+            button.disabled = false;
+          }
+        };
+    } catch (error) {
+      if (currentView(view, token, id)) {
+        screen(
+          'Student record',
+          '<p role="alert">' +
+            esc(message(error, 'The student record could not be loaded.')) +
+            '</p><button class="outline-btn" id="roster-back">All students</button>'
+        );
+        $('roster-back').onclick = showAdmin;
+      }
+    }
+  }
+  function manageEnrollment() {
+    if (!enrolled?.handle || !account) return;
+    const id = account,
+      token = session;
+    showDialog(
+      'Student account',
+      'Instructor sharing',
+      '<div class="enrollment-view"><p>Stopping sharing ends access to your progress feed. Your instructor may retain notes already generated from earlier reviews.</p>' +
+        '<p id="enroll-status" role="status"></p><div class="dialog-actions"><button id="roster-stop" class="primary">Stop sharing</button>' +
+        '<button id="roster-keep" class="outline-btn">Keep sharing</button></div></div>'
+    );
+    $('roster-keep').onclick = () => $('dialog').close();
+    $('roster-stop').onclick = async () => {
+      const button = $('roster-stop'),
+        status = $('enroll-status');
+      button.disabled = true;
+      try {
+        await stopSharing(id);
+        if (!validSession(token, id)) return;
+        enrolled = null;
+        $('dialog').close();
+        toast('Instructor sharing stopped.');
+      } catch (error) {
+        status.textContent = message(error, 'Sharing could not be stopped. Try again.');
+        button.disabled = false;
+      }
+    };
+  }
+  window.addEventListener('hashchange', () => {
+    if (hasInvite()) void acceptInvite();
+  });
+  return {
+    onLogin,
+    publish,
+    showAdmin,
+    acceptInvite,
+    hasInvite,
+    isOwner: () => verifiedOwner,
+    isEnrolled: () => Boolean(enrolled?.handle),
+    manageEnrollment,
+  };
+}

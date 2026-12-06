@@ -1,11 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gradeSkills, makeProblem, checkAnswer, newQuiz, advanceQuiz } from '../curriculum.js';
+import {
+  gradeSkills,
+  makeProblem,
+  checkAnswer,
+  newQuiz,
+  advanceQuiz,
+  MAX_LEVEL,
+  levels,
+  levelLabel,
+} from '../curriculum.js';
 
 test('each grade rotates skills and every generated problem has an accepted exact solution', () => {
-  for (let grade = 1; grade <= 8; grade++) {
+  for (let grade = 1; grade <= MAX_LEVEL; grade++) {
     const skills = gradeSkills(grade);
-    assert.equal(new Set(skills.map((s) => s.id)).size, 4);
+    assert.ok(skills.length >= (grade <= 8 ? 4 : 6));
+    assert.equal(new Set(skills.map((s) => s.id)).size, skills.length);
     for (let sequence = 0; sequence < skills.length; sequence++) {
       assert.equal(makeProblem(grade, { sequence }).skill, skills[sequence].id);
     }
@@ -114,10 +124,85 @@ test('perfect placement ends at the ceiling, stopped attempts and duplicate subm
     first = makeProblem(1, { skill: start.skill });
   let q = advanceQuiz(start, first, true);
   assert.equal(advanceQuiz(q, first, false), q);
-  while (!q.done && q.count < 32) q = answer(q, true);
-  assert.equal(q.level, 8);
-  assert.equal(q.count, 17);
+  const seen = new Set([1]);
+  while (!q.done && q.count < MAX_LEVEL * 4) {
+    const previous = q.grade;
+    q = answer(q, true);
+    assert.ok(q.grade === previous || q.grade === previous + 1);
+    seen.add(q.grade);
+  }
+  assert.equal(q.level, MAX_LEVEL);
+  assert.equal(q.count, 37);
+  assert.equal(q.done, true);
+  assert.deepEqual(
+    [...seen],
+    levels.map((level) => level.id)
+  );
   assert.equal(q.misses, 0);
   assert.equal(answer(q, false), q);
   assert.deepEqual(JSON.parse(JSON.stringify(q)), q);
+});
+
+test('secondary course labels match the practice order and the ceiling is enforced', () => {
+  assert.deepEqual(
+    levels.slice(8).map((level) => level.label),
+    ['Algebra I', 'Geometry', 'Algebra II', 'Precalculus', 'Calculus AB', 'Calculus BC']
+  );
+  assert.equal(levelLabel(1), 'Grade 1');
+  assert.equal(levelLabel(8), 'Grade 8');
+  assert.equal(newQuiz(100).grade, MAX_LEVEL);
+  assert.equal(levelLabel(makeProblem(15).grade), 'Calculus BC');
+  const bcSkills = gradeSkills(MAX_LEVEL).map((s) => s.id);
+  for (const skill of [
+    'series-convergence',
+    'taylor',
+    'series-radius',
+    'parts-integral',
+    'polar-area',
+    'parametric',
+  ]) {
+    assert.ok(bcSkills.includes(skill));
+    for (let i = 1; i < MAX_LEVEL; i++) assert.ok(!gradeSkills(i).some((s) => s.id === skill));
+  }
+});
+
+test('advanced answers grade exact multiples of π, ordered pairs, solution sets, and convergence classifications', () => {
+  const correct = (answerType, answer, submission, fields = {}) =>
+    checkAnswer({ answerType, answer, ...fields }, submission);
+  for (const entry of ['2π/6', '(1/3) pi', '1/3 × π', 'π/3'])
+    assert.ok(correct('pi', '1/3π', entry), entry);
+  for (const entry of ['(-2/3)π', '-(2/3)π', '−2π/3'])
+    assert.ok(correct('pi', '-2π/3', entry), entry);
+  for (const entry of ['0.33333π', 'π/0', '2π + 1', 'pi radians^2'])
+    assert.equal(correct('pi', '1/3π', entry), false, entry);
+  assert.ok(correct('pi', '3π', '3pi cubic centimeters', { unit: 'cm³' }));
+  assert.ok(correct('pair', '(0.5, −3)', '(1/2, -3)'));
+  assert.equal(correct('pair', '(3, 5)', '(5, 3)'), false);
+  assert.equal(correct('pair', '(3, 5)', '(3, 5, 0)'), false);
+  assert.ok(correct('set', '{30, 150}', '{150°, 30°}', { unit: 'degree' }));
+  assert.equal(correct('set', '{30, 150}', '{30, 30}'), false);
+  assert.ok(correct('classification', 'conditionally convergent', 'Converges conditionally.'));
+  assert.equal(correct('classification', 'conditionally convergent', 'converges'), false);
+});
+
+test('representative upper-course prompts agree with independently worked answers', (t) => {
+  t.mock.method(Math, 'random', () => 0);
+  for (const [grade, skill, fragment, solution] of [
+    [9, 'systems', '2x + y = 4', '(1, 2)'],
+    [10, 'solid-volume', 'radius 2 cm and height 2 cm', '8π/3'],
+    [11, 'radical-equations', '√(x + 1) = x − 1', '3'],
+    [12, 'periodic-functions', '2 sin(2x) + 1', 'π'],
+    [13, 'substitution', '∫ 2x(x² + 1)² dx', '7/3'],
+    [14, 'parts-integral', '∫ 2x sin(2x) dx', '-π'],
+    [14, 'polar-area', 'θ = π/2', 'π/2'],
+    [14, 'taylor', 'coefficient of x²', '2'],
+    [14, 'parametric', 'y = 2t³', '3'],
+    [14, 'series-radius', '[2(x − 1)]ⁿ', '0.5'],
+    [14, 'improper', '2/x²', '1'],
+    [14, 'alternating-error', '(−1)ⁿ 2/n²', '1/8'],
+  ]) {
+    const problem = makeProblem(grade, { skill });
+    assert.ok((problem.prompt + ' ' + problem.expression).includes(fragment), skill);
+    assert.ok(checkAnswer(problem, solution), skill);
+  }
 });

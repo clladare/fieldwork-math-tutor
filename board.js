@@ -69,6 +69,94 @@ function hitStroke(stroke, point, radius) {
   );
 }
 
+// The guide adds rulers to a copy of the exported PNG. Its 0–1000 axes describe
+// the original white image only. The UI always shows the clean original PNG.
+export async function prepareReviewGuide(workImage) {
+  const image = new Image();
+  image.src = workImage;
+  await image.decode();
+  const w = image.naturalWidth;
+  const h = image.naturalHeight;
+  if (!w || !h || w > 1600 || h > 1600) throw new Error('Unsupported review image size');
+
+  const canvas = document.createElement('canvas');
+  const labelSize = Math.max(10, Math.min(16, Math.round(w / 90)));
+  const left = Math.ceil(labelSize * 3.5);
+  const top = labelSize * 2;
+  canvas.width = left + w + Math.ceil(labelSize * 1.6);
+  canvas.height = top + h + labelSize;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#f2f5f8';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(image, left, top);
+  // Read student ink before adding any ruler lines. A box containing only
+  // whitespace cannot become a correction mark, even if the model suggested it.
+  const pixels = ctx.getImageData(left, top, w, h).data;
+  ctx.strokeStyle = '#557291';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(left - 0.5, top - 0.5, w + 1, h + 1);
+  ctx.font = `${labelSize}px sans-serif`;
+  ctx.fillStyle = '#385370';
+  ctx.textBaseline = 'middle';
+  ctx.setLineDash([3, 5]);
+  ctx.strokeStyle = '#748fa540';
+  ctx.beginPath();
+  const xStep = w < 450 ? 250 : 100;
+  const yStep = h < labelSize * 18 ? 250 : 100;
+  for (let tick = 0; tick <= 1000; tick += xStep) {
+    const x = left + (w * tick) / 1000;
+    ctx.textAlign = 'center';
+    ctx.fillText(String(tick), x, top / 2);
+    if (tick && tick < 1000) {
+      ctx.moveTo(x, top);
+      ctx.lineTo(x, top + h);
+    }
+  }
+  for (let tick = 0; tick <= 1000; tick += yStep) {
+    const y = top + (h * tick) / 1000;
+    ctx.textAlign = 'right';
+    ctx.fillText(String(tick), left - 4, y);
+    if (tick && tick < 1000) {
+      ctx.moveTo(left, y);
+      ctx.lineTo(left + w, y);
+    }
+  }
+  ctx.stroke();
+
+  function locateInk(bounds) {
+    const x0 = Math.floor((bounds.left * w) / 1000);
+    const x1 = Math.ceil((bounds.right * w) / 1000);
+    const y0 = Math.floor((bounds.top * h) / 1000);
+    const y1 = Math.ceil((bounds.bottom * h) / 1000);
+    let minX = w;
+    let minY = h;
+    let maxX = -1;
+    let maxY = -1;
+    let count = 0;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * w + x) * 4;
+        if (Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) > 198) continue;
+        count++;
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x);
+        maxY = Math.max(maxY, y);
+      }
+    }
+    if (count < 3) return null;
+    // Trim excess whitespace from the model's box without seeking other ink.
+    const pad = Math.max(2, Math.round(Math.min(w, h) * 0.008));
+    return {
+      left: Math.floor((Math.max(0, minX - pad) * 1000) / w),
+      top: Math.floor((Math.max(0, minY - pad) * 1000) / h),
+      right: Math.ceil((Math.min(w, maxX + 1 + pad) * 1000) / w),
+      bottom: Math.ceil((Math.min(h, maxY + 1 + pad) * 1000) / h),
+    };
+  }
+  return { image: canvas.toDataURL('image/png'), locateInk };
+}
+
 export class InkBoard {
   constructor(canvas, { onChange = () => {} } = {}) {
     this.canvas = canvas;

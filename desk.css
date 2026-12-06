@@ -1,0 +1,149 @@
+.welcome-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(180px, 1fr);
+  align-items: center;
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  background: #234536;
+  color: #fffcf2;
+  margin: 4vh auto;
+  max-width: 1100px;
+  min-height: 370px;
+}
+.welcome-copy {
+  padding: clamp(28px, 5vw, 70px);
+  z-index: 1;
+}
+.welcome-copy .section-kicker {
+  color: #ead394;
+}
+.welcome-copy h1 {
+  font: 400 clamp(2.8rem, 5vw, 4.5rem) / 1.08 var(--serif);
+  letter-spacing: -0.05em;
+  margin: 0.55rem 0 1.1rem;
+}
+.welcome-copy p:not(.section-kicker) {
+  font-size: 1.02rem;
+  max-width: 43ch;
+  color: #e1ebdd;
+}
+.welcome-copy .primary {
+  margin-top: 1.45rem;
+  background: #efe4bc;
+  color: #253d2f;
+  border-color: #efe4bc;
+}
+.welcome-art {
+  position: absolute;
+  z-index: -1;
+  right: 0;
+  height: 100%;
+  width: 40%;
+}
+.welcome-art canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.welcome-copy .login-status {
+  font-size: 0.85rem;
+  margin-top: 0.7rem;
+}
+.practice-settings {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: -4px 0 17px;
+}
+.skill-control {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.skill-control select {
+  appearance: auto;
+  padding: 6px 8px;
+  max-width: 260px;
+  font-size: 0.84rem;
+}
+.practice-settings .outline-btn {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 0.82rem;
+}
+.practice-settings .outline-btn[aria-pressed='true'],
+.clock-chip {
+  background: #e5eddf;
+  color: var(--green);
+}
+.clock-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-weight: 650;
+}
+.clock-chip i svg {
+  width: 15px;
+}
+.problem-card .expression {
+  overflow-wrap: anywhere;
+}
+.problem-content {
+  min-width: 0;
+}
+.problem-card.long-expression .expression {
+  font-size: clamp(1.35rem, 2.25vw, 2.2rem);
+  line-height: 1.3;
+}
+.metrics .timing-result {
+  font-variant-numeric: tabular-nums;
+}
+.dialog-body:has(.trend-view),
+.dialog-body:has(.roster-view) {
+  min-width: 0;
+}
+dialog:has(#timing-history) {
+  width: min(740px, calc(100% - 28px));
+}
+@media (max-width: 730px) {
+  .welcome-panel {
+    grid-template-columns: 1fr;
+    margin: 14px auto;
+  }
+  .welcome-copy {
+    padding: 28px;
+  }
+  .welcome-art {
+    width: 26%;
+    opacity: 0.3;
+  }
+  .welcome-copy h1 {
+    max-width: 9em;
+  }
+  .mast-inner:has(#navigation[hidden]) {
+    padding-bottom: 10px;
+  }
+  .skill-control select {
+    max-width: 180px;
+  }
+  .practice-settings {
+    gap: 0.4rem;
+  }
+  .nav-link {
+    font-size: 0.8rem;
+  }
+  .nav-link i {
+    display: none;
+  }
+  .desk-heading .level-control select {
+    max-width: 155px;
+  }
+}

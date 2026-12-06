@@ -1,0 +1,178 @@
+.timing-trends {
+  container-type: inline-size;
+  min-width: 0;
+  margin-block: 1.35rem;
+  color: var(--ink, #202d26);
+}
+
+.timing-trends .trend-heading {
+  margin: 0 0 0.85rem;
+  font-family: 'DM Serif Text', Georgia, serif;
+  font-size: 1.35rem;
+  line-height: 1.2;
+  font-weight: 400;
+}
+
+.trend-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 0.55rem;
+}
+
+.trend-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.trend-field select {
+  width: 100%;
+  min-width: 0;
+  padding: 0.45rem 0.35rem;
+  border: 1px solid var(--line, #ced7c8);
+  border-radius: 0.4rem;
+  color: inherit;
+  background: var(--panel, #fffef9);
+  appearance: auto;
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.timing-trends .trend-period,
+.timing-trends .trend-comparison,
+.timing-trends .trend-change,
+.timing-trends .trend-empty {
+  color: #526050;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.timing-trends .trend-period {
+  margin: 0.9rem 0 0.55rem;
+}
+
+.trend-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  background: #f2f5ec;
+  border: 1px solid #dbe1d0;
+  border-radius: 0.6rem;
+}
+
+.trend-metric {
+  padding: 0.65rem 0.75rem;
+}
+
+.trend-metric + .trend-metric {
+  border-inline-start: 1px solid #dbe1d0;
+}
+
+.trend-metric dt {
+  color: #455945;
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.trend-metric dd {
+  margin: 0.18rem 0 0;
+}
+
+.trend-value {
+  font:
+    400 1.6rem/1.15 'DM Serif Text',
+    Georgia,
+    serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.timing-trends .trend-comparison {
+  margin: 0.45rem 0 0.9rem;
+}
+
+.timing-trends .trend-empty {
+  padding: 0.75rem;
+  border-inline-start: 3px solid #a7b49b;
+  background: #f2f5ec;
+  margin: 0.8rem 0;
+}
+
+.trend-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  margin-top: 0.95rem;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-table caption {
+  margin-bottom: 0.35rem;
+  text-align: start;
+  font-weight: 600;
+}
+
+.trend-table th,
+.trend-table td {
+  padding: 0.4rem 0.22rem;
+  line-height: 1.35;
+  border-bottom: 1px solid var(--line, #d7dfd2);
+  text-align: start;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.trend-table thead th {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #526050;
+}
+
+.trend-table tbody th {
+  font-weight: 500;
+}
+
+.trend-table :is(th, td):last-child {
+  text-align: end;
+}
+
+.trend-track {
+  display: block;
+  width: min(80%, 4.2rem);
+  height: 0.24rem;
+  margin-top: 0.15rem;
+  background: #e2e8d9;
+  border-radius: 1rem;
+  overflow: hidden;
+}
+
+.trend-fill {
+  display: block;
+  height: 100%;
+  background: #527350;
+}
+
+.trend-more {
+  border: 1px solid #bdc9b7;
+  color: var(--green, #214436);
+  background: var(--panel, #fffef9);
+  border-radius: 0.45rem;
+  margin-top: 0.65rem;
+  padding: 0.45rem 0.65rem;
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+@container (max-width: 420px) {
+  .trend-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .trend-field:nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

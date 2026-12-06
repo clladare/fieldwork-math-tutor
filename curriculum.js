@@ -1,13 +1,36 @@
-// Each question has one exact numeric target. The review service also receives
-// the worked solution, so it can discuss another valid way of reaching it.
+import { secondaryCourses } from './secondary-courses.js';
+import { calculusCourses } from './calculus-courses.js';
+
+// Stored grade numbers remain stable. Upper-level numbers identify courses.
+const courseNames = [
+  'Algebra I',
+  'Geometry',
+  'Algebra II',
+  'Precalculus',
+  'Calculus AB',
+  'Calculus BC',
+];
+export const levels = Object.freeze(
+  [...Array.from({ length: 8 }, (_, index) => `Grade ${index + 1}`), ...courseNames].map(
+    (label, index) => Object.freeze({ id: index + 1, label })
+  )
+);
+export const MAX_LEVEL = levels.length;
 const int = (low, high) => low + Math.floor(Math.random() * (high - low + 1));
 const pick = (values) => values[int(0, values.length - 1)];
-const gradeNumber = (value) => Math.min(8, Math.max(1, Math.floor(Number(value)) || 1));
+const gradeNumber = (value) => Math.min(MAX_LEVEL, Math.max(1, Math.floor(Number(value)) || 1));
+export const levelLabel = (value) => levels[gradeNumber(value) - 1].label;
 const gcd = (a, b) => (b === 0 ? Math.abs(a) : gcd(b, a % b));
 
 function fraction(n, d) {
   const factor = gcd(n, d);
   return d / factor === 1 ? String(n / factor) : `${n / factor}/${d / factor}`;
+}
+
+function piMultiple(n, d = 1) {
+  const [num, den] = fraction(n, d).split('/');
+  const coeff = num === '1' ? '' : num === '-1' ? '−' : num;
+  return coeff + 'π' + (den ? '/' + den : '');
 }
 
 function task(prompt, expression, answer, hint, steps, extra = {}) {
@@ -614,6 +637,8 @@ const skills = [
       },
     ],
   ],
+  ...secondaryCourses({ int, pick, fraction, piMultiple, task }),
+  ...calculusCourses({ int, pick, fraction, piMultiple, task }),
 ];
 
 export function gradeSkills(grade) {
@@ -646,6 +671,12 @@ const units = {
   counter: /\s*counters?$/i,
   cup: /\s*cups?$/i,
   card: /\s*cards?$/i,
+  hour: /\s*(?:h|hrs?|hours?)$/i,
+  day: /\s*days?$/i,
+  cell: /\s*cells?$/i,
+  degree: /\s*(?:°|degrees?)$/i,
+  radian: /\s*(?:rad|radians?)$/i,
+  'm²': /\s*(?:m(?:²|\^?2)|sq\.?\s*m|square met(?:er|re)s?)$/i,
 };
 
 const vulgarFractions = {
@@ -694,6 +725,59 @@ function readRational(input) {
   return [decimal[1] === '-' ? -numerator : numerator, 10n ** BigInt(decimal[3]?.length ?? 0)];
 }
 
+function sameRational(left, right) {
+  return !!left && !!right && left[0] * right[1] === right[0] * left[1];
+}
+
+// Read the coefficient without approximating π, accepting both 2π/3 and (2/3)π.
+function piCoefficient(input) {
+  const compact = input
+    .toLowerCase()
+    .replace(/pi/g, 'π')
+    .replace(/[−–]/g, '-')
+    .replace(/\s+/g, '')
+    .replace(/[×·]/g, '*');
+  const parts = /^([^π]*)π(?:\/(\d+))?$/.exec(compact);
+  if (!parts) return null;
+  let token = parts[1];
+  if (token.endsWith('*')) {
+    token = token.slice(0, -1);
+    if (!token || token === '-' || token === '+') return null;
+  }
+  const parenthesized = /^([+-]?)\(([^()]+)\)$/.exec(token);
+  const outerSign = parenthesized?.[1] === '-' ? -1n : 1n;
+  token = parenthesized?.[2] ?? token;
+  if (token === '' || token === '+' || token === '-') token += '1';
+  const value = readRational(token);
+  const divisor = BigInt(parts[2] ?? '1');
+  return value && divisor !== 0n ? [outerSign * value[0], value[1] * divisor] : null;
+}
+
+function numberList(value, type, unit) {
+  const content = value.trim();
+  const wrap = type === 'set' ? /^\{(.*)\}$/ : /^\((.*)\)$/;
+  const parts = (wrap.exec(content)?.[1] ?? content).split(/\s*[,;]\s*/);
+  return parts.map((item) => readRational(unit ? item.replace(unit, '') : item));
+}
+
+function convergenceLabel(value) {
+  const label = value.toLowerCase().replace(/[.!]$/, '').trim().replace(/\s+/g, ' ');
+  for (const [canonical, equivalents] of [
+    [
+      'absolutely convergent',
+      ['absolute convergence', 'converges absolutely', 'absolutely converges'],
+    ],
+    [
+      'conditionally convergent',
+      ['conditional convergence', 'converges conditionally', 'conditionally converges'],
+    ],
+    ['divergent', ['diverges', 'divergence']],
+  ]) {
+    if (label === canonical || equivalents.includes(label)) return canonical;
+  }
+  return null;
+}
+
 export function checkAnswer(problem, text) {
   if (text === null || text === undefined || String(text).length > 100) return false;
   let value = String(text).trim();
@@ -702,11 +786,20 @@ export function checkAnswer(problem, text) {
     if (sides.length !== 1 || name.trim().toLowerCase() !== problem.variable) return false;
     value = sides[0].trim();
   }
-  if (units[problem.unit]) value = value.replace(units[problem.unit], '').trim();
+  const unit = units[problem.unit];
+  if (unit) value = value.replace(unit, '').trim();
   if (problem.unit === 'dollar') value = value.replace(/^\$\s*/, '');
-  const expected = readRational(String(problem.answer)),
-    given = readRational(value);
-  return !!expected && !!given && expected[0] * given[1] === given[0] * expected[1];
+  const target = String(problem.answer);
+  if (problem.answerType === 'pi') return sameRational(piCoefficient(target), piCoefficient(value));
+  if (problem.answerType === 'classification') return target === convergenceLabel(value);
+  if (problem.answerType === 'pair' || problem.answerType === 'set') {
+    const expected = numberList(target, problem.answerType, unit),
+      given = numberList(value, problem.answerType, unit);
+    if (given.length !== expected.length || given.some((n) => !n)) return false;
+    if (problem.answerType === 'pair') return expected.every((n, i) => sameRational(n, given[i]));
+    return expected.every((n) => given.some((candidate) => sameRational(n, candidate)));
+  }
+  return sameRational(readRational(target), readRational(value));
 }
 
 function recordFor(quiz, grade) {
@@ -765,9 +858,10 @@ export function advanceQuiz(quiz, problem, correct) {
     lastProblemId: problem.id,
     probe: false,
   };
-  const mastered = record.correctSkills.length >= (quiz.grade === 8 ? 3 : 2);
+  const skillsRequired = quiz.grade === MAX_LEVEL ? 5 : quiz.grade >= 8 ? 3 : 2;
+  const mastered = record.correctSkills.length >= skillsRequired;
   if (mastered) next.level = Math.max(quiz.level, quiz.grade);
-  if (next.misses >= 5 || (mastered && quiz.grade === 8) || next.count >= 32) {
+  if (next.misses >= 5 || (mastered && quiz.grade === MAX_LEVEL) || next.count >= MAX_LEVEL * 4) {
     next.done = true;
     return next;
   }
@@ -780,7 +874,7 @@ export function advanceQuiz(quiz, problem, correct) {
     // prerequisite grades before the five-miss stopping point.
     next.grade = Math.max(next.level, Math.floor((quiz.grade + next.level) / 2));
   } else if (mastered) {
-    next.grade = Math.min(8, quiz.grade + 1);
+    next.grade = Math.min(MAX_LEVEL, quiz.grade + 1);
   }
   next.skill = nextSkill(next, next.grade, problem.skill);
   return next;
