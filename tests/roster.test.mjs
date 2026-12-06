@@ -141,6 +141,7 @@ function setup(t) {
           createdAt: g.createdAt,
         })),
     }),
+    listSharedByMe: async () => ({ items: [...grants.values()].filter((g) => g.from === who) }),
     unshare: async (handle) => {
       if (grants.get(handle)?.from !== who) throw { code: 'subject_does_not_exist' };
       grants.delete(handle);
@@ -284,4 +285,21 @@ test('report projection is bounded and ignores arbitrary remote content', () => 
   assert.equal(small.recent.length, 20);
   assert.equal(small.recent[0].feedback.length, 360);
   assert.equal(reportProjection({ reviewed: -2, recent: [null], daily: [{}] }).reviewed, 0);
+});
+
+test('a lost grant response can be revoked from a pending enrollment', async (t) => {
+  const f = setup(t),
+    student = await addStudent('Math practice');
+  f.login(learner);
+  const share = f.kv.share;
+  f.kv.share = async (options) => {
+    await share(options);
+    throw new Error('Connection interrupted');
+  };
+  await assert.rejects(() => enroll(learner, student.id, instructor), /interrupted/);
+  assert.equal(f.grants.size, 1);
+  assert.equal((await enrollmentFor(learner)).handle, undefined);
+  await stopSharing(learner);
+  assert.equal(f.grants.size, 0);
+  assert.equal(await enrollmentFor(learner), null);
 });

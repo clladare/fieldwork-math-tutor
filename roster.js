@@ -321,16 +321,41 @@ export async function refreshNotes(id, summary) {
 export async function stopSharing(userId) {
   const entry = await enrollmentFor(userId);
   if (!entry) return;
-  if (entry.handle) {
+  const handles = entry.handle ? [entry.handle] : [];
+  if (!entry.handle) {
+    // A grant may have succeeded before its response or private save was lost.
+    // Find that exact invitation before releasing the student's reservation.
+    let cursor;
+    do {
+      await verifiedAccount(userId);
+      const page = await client().kv.listSharedByMe({
+        state: 'live',
+        limit: 100,
+        ...(cursor ? { cursor } : {}),
+      });
+      for (const grant of page.items) {
+        if (
+          grant.prefix === sharePrefix(entry.id) &&
+          grant.label === shareLabel(entry.id) &&
+          grant.access === 'read'
+        )
+          handles.push(grant.handle);
+      }
+      cursor = page.cursor;
+    } while (cursor);
+  }
+  for (const handle of handles) {
     await verifiedAccount(userId);
     try {
-      await client().kv.unshare(entry.handle);
+      await client().kv.unshare(handle);
     } catch (error) {
       if (!['subject_does_not_exist', 'kv_handle_not_found'].includes(error?.code)) throw error;
     }
   }
-  await verifiedAccount(userId);
-  await client().kv.set(enrollmentKey + ':stopped:' + entry.id, true, privateEntry);
+  if (handles.length) {
+    await verifiedAccount(userId);
+    await client().kv.set(enrollmentKey + ':stopped:' + entry.id, true, privateEntry);
+  }
   await verifiedAccount(userId);
   await client().kv.del(enrollmentKey);
 }

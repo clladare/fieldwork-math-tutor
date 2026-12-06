@@ -204,6 +204,9 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
         );
       } catch (error) {
         if (!validSession(token, id)) return;
+        const pending = await enrollmentFor(id).catch(() => null);
+        if (!validSession(token, id)) return;
+        if (pending) enrolled = pending;
         status.textContent = message(
           error,
           'Puter could not complete the share. Check your connection and try again.'
@@ -393,13 +396,17 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
     }
   }
   function manageEnrollment() {
-    if (!enrolled?.handle || !account) return;
+    if (!enrolled || !account) return;
     const id = account,
       token = session;
     showDialog(
       'Student account',
       'Instructor sharing',
-      '<div class="enrollment-view"><p>Stopping sharing ends access to your progress feed. Your instructor may retain notes already generated from earlier reviews.</p>' +
+      '<div class="enrollment-view"><p>' +
+        (enrolled.handle
+          ? 'Stopping sharing ends access to your progress feed. Your instructor may retain notes already generated from earlier reviews.'
+          : 'This connection is incomplete. Reopen the invitation to finish, or stop sharing to release it.') +
+        '</p>' +
         '<p id="enroll-status" role="status"></p><div class="dialog-actions"><button id="roster-stop" class="primary">Stop sharing</button>' +
         '<button id="roster-keep" class="outline-btn">Keep sharing</button></div></div>'
     );
@@ -427,7 +434,7 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
     acceptInvite,
     hasInvite,
     isOwner: () => verifiedOwner,
-    isEnrolled: () => Boolean(enrolled?.handle),
+    isEnrolled: () => Boolean(enrolled),
     manageEnrollment,
   };
 }
