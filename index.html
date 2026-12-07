@@ -19,7 +19,18 @@
     <link rel="stylesheet" href="./discussion.css" />
     <link rel="stylesheet" href="./workspace-board.css" />
     <link rel="stylesheet" href="./history.css" />
-    <script type="module" src="./app.js"></script>
+    <script type="importmap">
+      {
+        "imports": {
+          "./tutor.js": "./tutor.js?v=2fb72f1",
+          "./progress.js": "./progress.js?v=2fb72f1",
+          "./roster-view.js": "./roster-view.js?v=2fb72f1",
+          "./roster.js": "./roster.js?v=2fb72f1",
+          "./curriculum.js": "./curriculum.js?v=2fb72f1"
+        }
+      }
+    </script>
+    <script type="module" src="./app.js?v=2fb72f1"></script>
   </head>
   <body>
     <header class="masthead">
