@@ -149,7 +149,7 @@ export class Progress {
     if (!this.user) return;
     try {
       const remote = new Map();
-      for (const { deviceId, record } of await loadProgress()) {
+      for (const { deviceId, record } of await loadProgress(this.user.id)) {
         this.merge(deviceId, record);
         remote.set(deviceId, record);
       }
@@ -182,7 +182,7 @@ export class Progress {
         for (const id of [...this.unsynced]) {
           if (!this.active) return;
           const revision = this.records[id].updated;
-          await saveProgress(id, this.records[id]);
+          await saveProgress(this.user.id, id, this.records[id]);
           if (this.records[id]?.updated === revision) this.unsynced.delete(id);
         }
         this.syncState = this.unsynced.size

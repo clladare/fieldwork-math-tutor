@@ -366,7 +366,7 @@ test('private sync retries a partially written historical record and retains rec
     original = globalThis.puter;
   let rejectDay = true;
   globalThis.puter = {
-    auth: { isSignedIn: () => true },
+    auth: { isSignedIn: () => true, getUser: async () => ({ uuid: 'tester' }) },
     ai: {},
     kv: {
       set: async (key, value, opts) => {

@@ -36,6 +36,7 @@ let user = null,
   whiteboardMarks,
   answerBoard;
 let busy = false,
+  accountChanging = false,
   restoring = false,
   expanded = false,
   requestNumber = 0,
@@ -161,6 +162,7 @@ const roster = createRosterController({
   },
   onOpenHistory: ({ source, studentName }) => openHistory(source, studentName),
   requestSignIn: () => openAccount(),
+  requestAccountSwitch: () => choosePuterAccount(),
   onRole: (owner) => {
     $('admin-nav').hidden = !owner;
   },
@@ -1073,70 +1075,71 @@ function useProfile(profile) {
   });
 }
 function openAccount() {
+  if (accountChanging || busy) return;
   if (user) {
     showDialog(
-      'Student account',
+      'Puter account',
       user.name,
       '<p>Your checked worksheets, tutor discussions, and timing records sync to your Puter account. Your unfinished worksheet stays in this tab.</p><p><a href="./account.html" target="_blank" rel="noopener">View account identity</a></p><small>' +
         esc(ledger.syncState) +
         '</small><div class="dialog-actions">' +
+        '<button class="primary" id="switch-account">Switch account</button>' +
         (roster.isEnrolled()
           ? '<button class="outline-btn" id="manage-sharing">Manage instructor sharing</button>'
           : '') +
         '<button class="outline-btn" id="sign-out">Sign out</button></div>'
     );
+    $('switch-account').onclick = choosePuterAccount;
     if ($('manage-sharing')) $('manage-sharing').onclick = () => roster.manageEnrollment();
     $('sign-out').onclick = async () => {
+      accountChanging = true;
       $('sign-out').disabled = true;
+      $('switch-account').disabled = true;
+      $('dialog-close').disabled = true;
       try {
         await ledger.pending;
         await historyWrites;
         await archive?.sync().catch(() => {});
+        await roster.settled();
         await signOut();
         write('connected', false);
         $('dialog').close();
         useProfile(null);
         toast('Signed out of your practice desk.');
       } catch {
-        $('sign-out').disabled = false;
+        if ($('sign-out')) $('sign-out').disabled = false;
+        if ($('switch-account')) $('switch-account').disabled = false;
         toast('Sign-out did not finish. Try again.');
+      } finally {
+        accountChanging = false;
+        $('dialog-close').disabled = false;
       }
     };
     return;
   }
+  showSignIn();
+}
+function showSignIn(choose = false, message = '') {
   const stamp = ++sdkDialog;
   showDialog(
-    'Student sign-in',
-    'Connect your tutor',
-    '<p>Your Puter account saves your checked worksheets, tutor discussions, practice level and response times across devices.</p><p>Checking your work sends the problem and submitted boards to Puter and OpenAI. You can also share your problem history with your instructor through their roster invitation.</p><small>Puter is for ages 13 and up, subject to local age rules. Each reading uses your account’s AI allowance. <a href="https://docs.puter.com/user-pays-model/" target="_blank" rel="noreferrer">Usage details</a> · <a href="https://puter.com/terms" target="_blank" rel="noreferrer">Terms</a></small><p id="sign-message" role="status"></p><div class="dialog-actions"><button class="primary" id="sign-in" disabled>Connecting…</button></div>'
+    'Puter sign-in',
+    choose ? 'Choose your tutor account' : 'Connect your tutor',
+    (choose
+      ? '<p>Select the Puter account you want to use for this practice desk.</p>'
+      : '<p>Your Puter account saves your checked worksheets, tutor discussions, practice level and response times across devices.</p><p>Checking your work sends the problem and submitted boards to Puter and OpenAI. You can also share your problem history with your instructor through their roster invitation.</p><small>Puter is for ages 13 and up, subject to local age rules. Each reading uses your account’s AI allowance. <a href="https://docs.puter.com/user-pays-model/" target="_blank" rel="noreferrer">Usage details</a> · <a href="https://puter.com/terms" target="_blank" rel="noreferrer">Terms</a></small>') +
+      '<p id="sign-message" role="status"></p><div class="dialog-actions"><button class="primary" id="sign-in" disabled>Connecting…</button></div>'
   );
   const button = $('sign-in');
+  $('sign-message').textContent = message;
   function prepare() {
     button.disabled = true;
     button.textContent = 'Connecting…';
-    $('sign-message').textContent = '';
     loadSdk()
       .then(() => {
         if (stamp !== sdkDialog || !button.isConnected) return;
         button.disabled = false;
-        button.textContent = 'Sign in with Puter';
-        button.onclick = async () => {
-          button.disabled = true;
-          button.textContent = 'Signing in…';
-          try {
-            const profile = await signIn();
-            if (stamp !== sdkDialog || !$('dialog').open || !button.isConnected) return;
-            write('connected', true);
-            $('dialog').close();
-            useProfile(profile);
-          } catch (error) {
-            if (button.isConnected) {
-              $('sign-message').textContent = error.message;
-              button.disabled = false;
-              button.textContent = 'Sign in with Puter';
-            }
-          }
-        };
+        button.textContent = choose ? 'Choose Puter account' : 'Sign in with Puter';
+        button.onclick = choosePuterAccount;
       })
       .catch((error) => {
         if (stamp !== sdkDialog || !button.isConnected) return;
@@ -1147,6 +1150,55 @@ function openAccount() {
       });
   }
   prepare();
+}
+async function choosePuterAccount() {
+  if (accountChanging || busy) return;
+  accountChanging = true;
+  ++sdkDialog;
+  const previous = user;
+  const providerToken = globalThis.puter?.authToken;
+  capture();
+  // Start the provider popup inside the click event. Local history can finish
+  // saving under the outgoing profile while the user chooses their account.
+  const chosen = signIn();
+  showDialog(
+    'Puter sign-in',
+    'Choose your account',
+    '<p role="status">In the Puter window, select your username or choose <strong>Add Another Account</strong> to sign in with a different account.</p>'
+  );
+  $('dialog-close').disabled = true;
+  try {
+    const profile = await chosen;
+    await historyWrites;
+    write('connected', true);
+    if (location.hash === '#switch-account')
+      history.replaceState(history.state, '', location.pathname + location.search);
+    $('dialog').close();
+    if (previous?.id !== profile.id) useProfile(profile);
+    else if (roster.hasInvite()) await roster.acceptInvite();
+    toast('Signed in as ' + profile.name + '.');
+  } catch (error) {
+    // A canceled popup normally keeps the old session. If the provider did
+    // replace its token, verify the active identity before showing a desk.
+    if (
+      previous &&
+      (providerToken !== globalThis.puter?.authToken || !globalThis.puter?.auth?.isSignedIn())
+    ) {
+      const active = await existingUser().catch(() => null);
+      if (active?.id !== previous.id) {
+        await historyWrites;
+        write('connected', Boolean(active));
+        useProfile(active);
+      }
+    }
+    if (user && roster.hasInvite()) {
+      await roster.acceptInvite();
+      toast(error.message);
+    } else showSignIn(Boolean(previous) || location.hash === '#switch-account', error.message);
+  } finally {
+    accountChanging = false;
+    $('dialog-close').disabled = false;
+  }
 }
 function expandBoard() {
   const card = $('board-card');
@@ -1394,8 +1446,11 @@ $('practice-skill').onchange = () => {
 };
 $('account').onclick = () => openAccount();
 $('dialog-close').onclick = () => $('dialog').close();
+$('dialog').addEventListener('cancel', (event) => {
+  if (accountChanging) event.preventDefault();
+});
 $('dialog').addEventListener('click', (e) => {
-  if (e.target === $('dialog')) {
+  if (!accountChanging && e.target === $('dialog')) {
     const r = $('dialog').getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
       $('dialog').close();
@@ -1437,6 +1492,11 @@ window.setInterval(() => {
 }, 60000);
 timerBinding = bindQuestionTimer(timer, { output: $('time-display'), onSave: capture });
 window.addEventListener('hashchange', () => {
+  if (accountChanging) return;
+  if (location.hash === '#switch-account') {
+    if (!busy) showSignIn(true);
+    return;
+  }
   if (location.hash === '#history') {
     if (user) openHistory();
     return;
@@ -1447,12 +1507,13 @@ window.addEventListener('hashchange', () => {
     $('login-status').textContent =
       'Sign in with your own account to accept your student invitation.';
 });
-if (read('connected', false)) {
+if (location.hash === '#switch-account') showSignIn(true);
+else if (read('connected', false)) {
   $('login-status').textContent = 'Restoring your practice desk…';
   loadSdk()
     .then(existingUser)
     .then((profile) => {
-      if (profile && !user && !busy) useProfile(profile);
+      if (profile && !user && !busy && !accountChanging && !sdkDialog) useProfile(profile);
       else if (!profile) {
         write('connected', false);
         $('login-status').textContent = 'Sign in to continue.';

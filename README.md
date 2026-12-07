@@ -38,6 +38,8 @@ Puter enforces account-specific storage and the read-only grant to the instructo
 
 ## Accounts and data
 
+To switch between instructor and student, click the username at the top of the desk and select **Switch account**. In Puter, select the student’s username or **Add Another Account** to sign in with the student’s existing credentials. The desk shows the selected username. A student invitation also offers **Switch account** and keeps the invitation open for the student to accept. [Choose a tutor account](https://clladare.github.io/fieldwork-math-tutor/#switch-account)
+
 GitHub Pages serves the static app. The browser loads Puter when a tester opens sign-in or returns with a connected account. Puter handles authentication and routes the problem and labeled board images to OpenAI on submission. GPT-6.1 Terra reads handwriting. A suspected error in the written steps can trigger a second reading using the same provider. Reviews and rechecks use the tester’s Puter AI allowance. [Puter usage](https://docs.puter.com/user-pays-model/) · [Account age requirements](https://puter.com/terms)
 
 Each tab keeps its unfinished desk in session storage. Checked worksheets are saved in account-scoped IndexedDB and synced to private Puter storage, alongside progress and timing records. When the student shares worksheet history, their instructor receives read-only access to the submitted boards, answers, feedback and discussions. A failed review or unreadable answer leaves the score unchanged. Legacy totals and placement carry forward.

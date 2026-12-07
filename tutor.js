@@ -157,9 +157,20 @@ function safeServiceError(error, fallback) {
   return new Error(fallback);
 }
 
-async function getProfile(auth) {
-  const user = await auth.getUser();
-  if (typeof user?.uuid !== 'string' || !user.uuid) throw new Error('Missing profile');
+function checkSession(puter, token) {
+  if (puter !== globalThis.puter || puter.authToken !== token || !puter.auth.isSignedIn())
+    throw new Error('The signed-in Puter account changed.');
+}
+
+async function getProfile(puter) {
+  const token = puter.authToken;
+  const user = await puter.auth.getUser();
+  checkSession(puter, token);
+  if (
+    typeof user?.uuid !== 'string' ||
+    !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(user.uuid)
+  )
+    throw new Error('Missing account identity.');
   return {
     id: user.uuid,
     name: typeof user.username === 'string' && user.username ? user.username : 'Student',
@@ -167,10 +178,10 @@ async function getProfile(auth) {
 }
 
 export async function existingUser() {
-  const auth = globalThis.puter?.auth;
-  if (!auth?.isSignedIn()) return null;
+  const puter = globalThis.puter;
+  if (!puter?.auth?.isSignedIn()) return null;
   try {
-    return await getProfile(auth);
+    return await getProfile(puter);
   } catch (error) {
     throw safeServiceError(
       error,
@@ -180,11 +191,16 @@ export async function existingUser() {
 }
 
 export async function signIn() {
-  const { auth } = sdk();
+  const puter = sdk();
   try {
     // Open the popup directly from the click handler, before any asynchronous work.
-    if (!auth.isSignedIn()) await auth.signIn({ attempt_temp_user_creation: false });
-    return await getProfile(auth);
+    const result = await puter.auth.signIn({
+      request_auth: true,
+      attempt_temp_user_creation: false,
+    });
+    if (result?.success === false) throw result;
+    checkSession(puter, result?.token ?? puter.authToken);
+    return await getProfile(puter);
   } catch (error) {
     throw safeServiceError(error, 'Sign-in did not finish. Check your connection and try again.');
   }
@@ -194,14 +210,20 @@ export async function signOut() {
   await sdk().auth.signOut();
 }
 
-function progressStore() {
+async function withProgressStore(userId, operation) {
   const puter = sdk();
+  const token = puter.authToken;
   if (!puter.auth.isSignedIn()) throw new Error('Sign in to sync your progress.');
   if (!puter.kv) throw new Error('The progress service is unavailable.');
-  return puter.kv;
+  const user = await puter.auth.getUser();
+  checkSession(puter, token);
+  if (!userId || user?.uuid !== userId) throw new Error('The signed-in Puter account changed.');
+  const result = await operation(puter.kv);
+  checkSession(puter, token);
+  return result;
 }
 
-export async function saveProgress(deviceId, record) {
+export async function saveProgress(userId, deviceId, record) {
   if (
     typeof deviceId !== 'string' ||
     !/^[A-Za-z0-9_-]{1,100}$/.test(deviceId) ||
@@ -211,14 +233,14 @@ export async function saveProgress(deviceId, record) {
   ) {
     throw new Error('The progress update could not be saved.');
   }
-  const kv = progressStore();
-  const success = await kv.set(PROGRESS_PREFIX + deviceId, record, { disableSharing: true });
+  const success = await withProgressStore(userId, (kv) =>
+    kv.set(PROGRESS_PREFIX + deviceId, record, { disableSharing: true })
+  );
   if (success !== true) throw new Error('Your progress could not be synced.');
 }
 
-export async function loadProgress() {
-  const kv = progressStore();
-  const items = await kv.list(PROGRESS_PREFIX + '*', true);
+export async function loadProgress(userId) {
+  const items = await withProgressStore(userId, (kv) => kv.list(PROGRESS_PREFIX + '*', true));
   if (!Array.isArray(items)) throw new Error('Your saved progress could not be loaded.');
   return items
     .filter(

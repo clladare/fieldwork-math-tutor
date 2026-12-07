@@ -168,6 +168,7 @@ export function createRosterController({
   getHistory = () => null,
   onOpenHistory,
   requestSignIn,
+  requestAccountSwitch,
   onRole = () => {},
   onEnrollmentChange = () => {},
 }) {
@@ -188,6 +189,20 @@ export function createRosterController({
   const hasInvite = () => Boolean(inviteFromHash(location.hash));
   function removeInvite() {
     if (hasInvite()) history.replaceState(history.state, '', location.pathname + location.search);
+  }
+  const switchInviteButton =
+    '<button type="button" id="switch-invite-account" class="outline-btn">Switch account</button>';
+  function offerInviteSwitch(title, explanation) {
+    showDialog(
+      'Student invitation',
+      title,
+      '<div class="enrollment-view"><p>' +
+        esc(explanation) +
+        '</p><div class="dialog-actions">' +
+        switchInviteButton +
+        '</div></div>'
+    );
+    $('switch-invite-account').onclick = () => requestAccountSwitch();
   }
   function screen(title, html) {
     showDialog('Instructor roster', title, '<div class="roster-view">' + html + '</div>');
@@ -253,18 +268,21 @@ export function createRosterController({
       }
     } catch {
       if (token === session && hasInvite())
-        showDialog(
-          'Student invitation',
+        offerInviteSwitch(
           'Reconnect your account',
-          '<p>Sign in again to verify your student account, then reopen your invitation.</p>'
+          'Choose the student’s Puter account to open this invitation.'
         );
     }
   }
   async function acceptInvite() {
-    const invite = inviteFromHash(location.hash);
+    const hash = location.hash,
+      sessionAtOpen = session;
+    const invite = inviteFromHash(hash);
     if (!invite) return;
-    const instructor = instructorFromHash(location.hash);
-    if (!(await matchesOwner(instructor))) {
+    const instructor = instructorFromHash(hash);
+    const validInstructor = await matchesOwner(instructor);
+    if (hash !== location.hash || sessionAtOpen !== session) return;
+    if (!validInstructor) {
       showDialog(
         'Student invitation',
         'Check this invitation',
@@ -273,10 +291,16 @@ export function createRosterController({
       return;
     }
     if (verifiedOwner) {
-      showDialog(
-        'Student invitation',
+      offerInviteSwitch(
         'Open with the student’s account',
-        '<div class="enrollment-view"><p>Sign out of the instructor account before accepting a student invitation.</p></div>'
+        'You’re signed in as the instructor. Switch to the student’s Puter account to accept this invitation.'
+      );
+      return;
+    }
+    if (enrolled && enrolled.id !== invite) {
+      offerInviteSwitch(
+        'Choose the student’s account',
+        'The account signed in here already has a different student invitation. Choose the Puter account for this student.'
       );
       return;
     }
@@ -292,15 +316,20 @@ export function createRosterController({
     showDialog(
       'Student invitation',
       'Connect to the instructor',
-      '<div class="enrollment-view"><p>Your instructor can browse your past and future problems, including your submitted work and answers, tutor feedback, and questions you ask about a step. They can also view your placement and timed practice trends and set your highest practice level.</p>' +
+      '<div class="enrollment-view">' +
+        (signed ? '<p>Signed in as <strong>' + esc(getUser().name) + '</strong>.</p>' : '') +
+        '<p>Your instructor can browse your past and future problems, including your submitted work and answers, tutor feedback, and questions you ask about a step. They can also view your placement and timed practice trends and set your highest practice level.</p>' +
         '<p>Your instructor can use OpenAI to summarize the shared results. You can stop sharing from your account.</p>' +
         '<p id="enroll-status" role="status"></p><div class="dialog-actions"><button id="accept-invite" class="primary">' +
         (signed ? 'Share progress and problem history' : 'Sign in to join') +
-        '</button><button id="decline-invite" class="outline-btn">Not now</button></div></div>'
+        '</button>' +
+        (signed ? switchInviteButton : '') +
+        '<button id="decline-invite" class="outline-btn">Not now</button></div></div>'
     );
     const token = session,
       id = account,
       view = ++page;
+    if (signed) $('switch-invite-account').onclick = () => requestAccountSwitch();
     $('decline-invite').onclick = () => {
       page++;
       removeInvite();
@@ -313,8 +342,10 @@ export function createRosterController({
         return;
       }
       const button = $('accept-invite'),
-        status = $('enroll-status');
-      button.disabled = true;
+        status = $('enroll-status'),
+        switchButton = $('switch-invite-account'),
+        declineButton = $('decline-invite');
+      button.disabled = switchButton.disabled = declineButton.disabled = true;
       status.textContent = 'Connecting your account…';
       try {
         const alreadyConnected = enrolled?.id === invite && Boolean(enrolled.handle);
@@ -340,7 +371,7 @@ export function createRosterController({
           error,
           'Puter could not complete the share. Check your connection and try again.'
         );
-        button.disabled = false;
+        button.disabled = switchButton.disabled = declineButton.disabled = false;
       }
     };
   }
@@ -624,6 +655,7 @@ export function createRosterController({
     onLogin,
     publish,
     publishHistory,
+    settled: () => Promise.allSettled([publication, historyPublication]),
     showAdmin,
     acceptInvite,
     hasInvite,
