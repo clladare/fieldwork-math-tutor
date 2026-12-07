@@ -1,5 +1,5 @@
 import { matchesOwner } from './owner.js';
-import { levelLabel, normalizePlacement, practiceCeiling } from './curriculum.js';
+import { levels, levelLabel, normalizePlacement, practiceCeiling } from './curriculum.js';
 import { $, escapeHtml as esc, showDialog, toast } from './ui.js';
 import { renderTrends } from './trends.js';
 import { instructorHistorySource, publishStudentHistory } from './roster-history.js';
@@ -15,6 +15,8 @@ import {
   enableHistorySharing,
   publishProjection,
   studentSnapshot,
+  instructorPracticeSetting,
+  setInstructorPracticeSetting,
   reportProjection,
   readNotes,
   refreshNotes,
@@ -30,8 +32,8 @@ function dateText(time) {
     time
   );
 }
-export function rosterPlacement(placement) {
-  const available = levelLabel(practiceCeiling(placement));
+export function rosterPlacement(placement, assignment = null, highestPlacement = placement) {
+  const available = levelLabel(practiceCeiling(highestPlacement, assignment));
   const result = normalizePlacement(placement);
   if (!result) return { available, assessment: 'No placement yet.' };
   const level = levelLabel(result.grade);
@@ -39,6 +41,75 @@ export function rosterPlacement(placement) {
     ? `Assessed level · ${level}`
     : `Placement starting point · ${level}`;
   return { available, assessment };
+}
+function levelEditorHtml(setting) {
+  if (!setting)
+    return '<p role="alert">The practice setting could not be loaded. Select Refresh progress to try again.</p>';
+  return (
+    '<form id="roster-level-form"><label for="roster-practice-level">Highest practice level</label>' +
+    '<div class="roster-form-row"><select id="roster-practice-level" aria-describedby="roster-level-help">' +
+    '<option value="">Use quiz placement</option>' +
+    levels.map(({ id, label }) => `<option value="${id}">${esc(label)}</option>`).join('') +
+    '</select><button id="save-practice-level" class="primary">Save level</button></div>' +
+    '<small id="roster-level-help">Students can practice the assigned level and every level below it. Choose Use quiz placement to resume from saved quiz results.</small>' +
+    '<p id="roster-level-status" role="status"></p></form>'
+  );
+}
+function connectLevelEditor(studentId, placement, setting, active, onSaved) {
+  const select = $('roster-practice-level');
+  const save = $('save-practice-level');
+  const status = $('roster-level-status');
+  function updateSave() {
+    save.disabled = select.value === String(setting.level ?? '') && setting.delivery === 'ready';
+  }
+  function display(saved = false) {
+    select.value = String(setting.level ?? '');
+    const available = rosterPlacement(placement, setting).available;
+    const source = setting.level === null ? 'Quiz placement' : 'Instructor assigned';
+    const pending = setting.delivery !== 'ready';
+    const availableStat = $('roster-available');
+    if (availableStat) {
+      availableStat.textContent = available;
+      $('roster-available-label').textContent =
+        `${pending ? 'Requested practice level' : 'Practice available through'} · ${source}`;
+    }
+    if (setting.delivery === 'needs-permission') {
+      status.textContent = 'Save this level again to restore sharing.';
+    } else if (pending) {
+      status.textContent =
+        'Waiting to sync. Have the student open their practice desk from the invitation, then reopen this record.';
+    } else {
+      status.textContent =
+        saved || !availableStat ? `Practice through ${available} · ${source}` : '';
+    }
+    updateSave();
+  }
+  display();
+  select.onchange = updateSave;
+  $('roster-level-form').onsubmit = async (event) => {
+    event.preventDefault();
+    if (save.disabled || !active()) return;
+    select.disabled = save.disabled = true;
+    status.textContent = 'Saving practice level…';
+    try {
+      const next = await setInstructorPracticeSetting(
+        studentId,
+        select.value ? Number(select.value) : null
+      );
+      onSaved();
+      if (!active()) return;
+      setting = next;
+      display(true);
+    } catch (error) {
+      if (active())
+        status.textContent = message(error, 'The practice level could not be saved. Try again.');
+    } finally {
+      if (active()) {
+        select.disabled = false;
+        updateSave();
+      }
+    }
+  };
 }
 function notesHtml(cache) {
   if (!cache?.report) return '<p>Generate notes from the student’s recent first reviews.</p>';
@@ -87,6 +158,7 @@ export function createRosterController({
   onOpenHistory,
   requestSignIn,
   onRole = () => {},
+  onEnrollmentChange = () => {},
 }) {
   let account = null,
     verifiedOwner = false,
@@ -199,6 +271,7 @@ export function createRosterController({
     }
     if (enrolled?.id === invite && enrolled?.handle && enrolled.historyEnabled === true) {
       removeInvite();
+      void onEnrollmentChange();
       void publish();
       void publishHistory();
       toast('This account is already connected to the instructor.');
@@ -208,7 +281,7 @@ export function createRosterController({
     showDialog(
       'Student invitation',
       'Connect to the instructor',
-      '<div class="enrollment-view"><p>Your instructor can browse your past and future problems, including your submitted work and answers, tutor feedback, and questions you ask about a step. They can also view your placement and timed practice trends.</p>' +
+      '<div class="enrollment-view"><p>Your instructor can browse your past and future problems, including your submitted work and answers, tutor feedback, and questions you ask about a step. They can also view your placement and timed practice trends and set your highest practice level.</p>' +
         '<p>Your instructor can use OpenAI to summarize the shared results. You can stop sharing from your account.</p>' +
         '<p id="enroll-status" role="status"></p><div class="dialog-actions"><button id="accept-invite" class="primary">' +
         (signed ? 'Share progress and problem history' : 'Sign in to join') +
@@ -233,9 +306,11 @@ export function createRosterController({
       button.disabled = true;
       status.textContent = 'Connecting your account…';
       try {
+        const alreadyConnected = enrolled?.id === invite && Boolean(enrolled.handle);
         const entry = await enroll(id, invite, instructor, { shareHistory: true });
         if (!validSession(token, id)) return;
         enrolled = entry;
+        void onEnrollmentChange(alreadyConnected ? undefined : 'joined');
         const sent = await publish();
         void publishHistory();
         removeInvite();
@@ -330,11 +405,16 @@ export function createRosterController({
             summary: reportProjection(getSummary()),
           }
         : await studentSnapshot(studentId);
-      const cache = await readNotes(studentId);
+      const canSetLevel = own || data.status === 'Invited' || data.status === 'Connected';
+      const [cache, setting, link] = await Promise.all([
+        readNotes(studentId),
+        canSetLevel ? instructorPracticeSetting(studentId).catch(() => null) : null,
+        data.status === 'Invited' ? inviteUrl(studentId, location.href, id) : null,
+      ]);
       if (!currentView(view, token, id)) return;
       const s = data.summary;
-      const placement = s && rosterPlacement(s.placement);
-      const link = !own && data.status === 'Invited';
+      const highestPlacement = s?.highestPlacement ?? s?.placement;
+      const placement = s && rosterPlacement(s.placement, setting, highestPlacement);
       const body =
         '<div class="roster-toolbar"><button id="roster-back" class="outline-btn">All students</button>' +
         '<button id="roster-reload" class="outline-btn">Refresh progress</button>' +
@@ -353,15 +433,16 @@ export function createRosterController({
           ? '<label for="roster-invite-url">Private invitation link</label><div class="roster-form-row"><input id="roster-invite-url" readonly>' +
             '<button class="outline-btn" id="roster-copy">Copy link</button></div><small>Send this link only to this student. The first account to connect claims the invitation.</small>'
           : '') +
+        (canSetLevel ? levelEditorHtml(setting) : '') +
         (s
           ? '<div class="roster-stats"><div><strong>' +
             s.correct +
             ' / ' +
             s.reviewed +
             '</strong><span>First reviews correct</span></div>' +
-            '<div><strong>' +
-            esc(placement.available) +
-            '</strong><span>Practice available through</span></div></div>' +
+            '<div><strong id="roster-available">' +
+            (canSetLevel && !setting ? 'Unavailable' : esc(placement.available)) +
+            '</strong><span id="roster-available-label">Practice available through</span></div></div>' +
             '<p class="roster-status">' +
             esc(placement.assessment) +
             '</p>' +
@@ -402,6 +483,16 @@ export function createRosterController({
       screen(data.student.name, body);
       $('roster-back').onclick = showAdmin;
       $('roster-reload').onclick = () => detail(studentId);
+      if (canSetLevel && setting)
+        connectLevelEditor(
+          studentId,
+          highestPlacement,
+          setting,
+          () => currentView(view, token, id),
+          () => {
+            if (own && validSession(token, id)) void onEnrollmentChange();
+          }
+        );
       if ($('roster-history'))
         $('roster-history').onclick = () => {
           if (!currentView(view, token, id)) return;
@@ -413,7 +504,7 @@ export function createRosterController({
         };
       if (link) {
         const box = $('roster-invite-url');
-        box.value = await inviteUrl(studentId, location.href, id);
+        box.value = link;
         $('roster-copy').onclick = async () => {
           try {
             await navigator.clipboard.writeText(box.value);
@@ -472,6 +563,9 @@ export function createRosterController({
             : 'Your instructor can read your progress summary. To let them open past and future worksheets, including your handwriting, submitted answers and step discussions, share your problem history below.'
           : 'This connection is incomplete. Reopen the invitation to finish, or stop sharing to release it.') +
         '</p>' +
+        (enrolled.handle
+          ? '<p>Stopping sharing also returns your highest practice level to your quiz placement.</p>'
+          : '') +
         '<p id="enroll-status" role="status"></p><div class="dialog-actions">' +
         (enrolled.handle && !enrolled.historyEnabled
           ? '<button id="share-history" class="primary">Share problem history</button>'
@@ -506,6 +600,7 @@ export function createRosterController({
         await stopSharing(id);
         if (!validSession(token, id)) return;
         enrolled = null;
+        void onEnrollmentChange('stopped');
         $('dialog').close();
         toast('Instructor sharing stopped.');
       } catch (error) {

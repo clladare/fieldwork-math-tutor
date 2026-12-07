@@ -17,6 +17,7 @@ import { QuestionTimer, bindQuestionTimer } from './timing.js';
 import { renderMarkup, createWhiteboardMarks } from './markup.js';
 import { renderTrends } from './trends.js';
 import { createRosterController } from './roster-view.js';
+import { studentPracticeSetting } from './roster.js';
 import { askAboutStep, transcribeQuestion } from './discussion.js';
 import { createDiscussion, markDiscussionTarget } from './discussion-view.js';
 import { HistoryStore } from './history-store.js';
@@ -49,26 +50,30 @@ const historyView = createHistoryView();
 let archive = null;
 let historyWrites = Promise.resolve();
 let historyReady = Promise.resolve();
-const maxGrade = () => practiceCeiling(ledger.summary().placement);
-function suggestedPracticeLevel(placement) {
-  return placement ? practiceCeiling(placement) : 3;
+let practiceAssignment = null;
+let practiceSettingKnown = false;
+let settingRequest = null;
+function maxGrade(summary = ledger.summary()) {
+  if (!practiceSettingKnown) return 1;
+  return practiceCeiling(summary.highestPlacement ?? summary.placement, practiceAssignment);
 }
-function describePracticeAccess(placement) {
-  const next = practiceCeiling(placement);
-  if (next > placement.grade) {
-    return (
-      'You passed ' +
-      levelLabel(placement.grade) +
-      ' and can now practice ' +
-      levelLabel(next) +
-      ' or any earlier level.'
-    );
-  }
-  return next === MAX_LEVEL
-    ? 'You passed ' + levelLabel(MAX_LEVEL) + '. Every math level is open for practice.'
-    : 'Your quiz recommends starting with ' + levelLabel(next) + '.';
+function describePracticeAccess() {
+  const next = maxGrade();
+  if (!practiceSettingKnown)
+    return 'Grade 1 is available while your account reconnects to check your practice level.';
+  if (practiceAssignment?.level)
+    return 'Your instructor set your highest practice level to ' + levelLabel(next) + '.';
+  if (next === 1) return 'Grade 1 is open. Pass Grade 1 in a placement quiz to unlock Grade 2.';
+  const sum = ledger.summary();
+  return (
+    'You passed ' +
+    levelLabel((sum.highestPlacement ?? sum.placement).grade) +
+    ' and can practice through ' +
+    levelLabel(next) +
+    '.'
+  );
 }
-const bound = (n, max = MAX_LEVEL) => Math.min(max, Math.max(1, Math.round(Number(n) || 3)));
+const bound = (n, max = MAX_LEVEL) => Math.min(max, Math.max(1, Math.round(Number(n) || 1)));
 const timer = new QuestionTimer();
 let timerBinding;
 let preferences = { timed: false, skills: {} };
@@ -118,6 +123,18 @@ const roster = createRosterController({
   getUser: () => user,
   getSummary: () => ledger.summary(),
   getHistory: () => archive,
+  onEnrollmentChange: (change) => {
+    if (!user) return;
+    if (change === 'stopped' || change === 'joined') {
+      practiceAssignment = null;
+      practiceSettingKnown = change === 'stopped';
+      settingRequest = null;
+      write('practice-assignment:' + user.id, practiceSettingKnown ? { level: null } : null);
+      reconcilePracticeAccess();
+      if (change === 'stopped') return;
+    }
+    return refreshPracticeSetting(true);
+  },
   onOpenHistory: ({ source, studentName }) => openHistory(source, studentName),
   requestSignIn: () => openAccount(),
   onRole: (owner) => {
@@ -140,12 +157,14 @@ const validDraft = (d) =>
   d?.problem?.id &&
   Array.isArray(d.problem.steps) &&
   ['practice', 'quiz'].includes(d.mode) &&
-  (d.mode !== 'quiz' || (d.quiz?.records && Number.isInteger(d.quiz.count))) &&
+  (d.mode === 'quiz' ? d.quiz?.records && Number.isInteger(d.quiz.count) : !d.quiz) &&
+  Number.isInteger(d.grade) &&
+  d.grade === d.problem.grade &&
   d.problem.grade >= 1 &&
   d.problem.grade <= MAX_LEVEL;
 
 function newDesk(grade, quiz = null, sequence = 0, previous = null, skillOverride) {
-  grade = bound(quiz?.grade ?? grade);
+  grade = quiz ? bound(quiz.grade) : bound(grade, maxGrade());
   const options = quiz
     ? { skill: quiz.skill, sequence: quiz.count, difficulty: quiz.probe ? 'support' : 'standard' }
     : {
@@ -278,10 +297,15 @@ function openHistory(source = null, studentName = '') {
         }
       : undefined,
     practice: own ? practiceFromHistory : undefined,
+    getPracticeCeiling: own ? maxGrade : undefined,
   });
 }
 function practiceFromHistory(problem, entry) {
   if (busy || !user) return false;
+  if (entry.grade > maxGrade() || (problem && problem.grade > maxGrade())) {
+    toast('Your highest practice level is ' + levelLabel(maxGrade()) + '.');
+    return false;
+  }
   const skill = gradeSkills(entry.grade).find((s) => s.id === entry.skill);
   if (!problem && !skill) return false;
   if (!capture()) {
@@ -306,9 +330,7 @@ function returnToSession() {
   historyPractice = false;
   write(practiceDraftKey(), null, true);
   const saved = read(normalDraftKey(), null, true);
-  installDesk(
-    validDraft(saved) ? saved : newDesk(suggestedPracticeLevel(ledger.summary().placement))
-  );
+  installDesk(validDraft(saved) ? saved : newDesk(maxGrade()));
   scrollDesk();
 }
 function changeNote(label, title, text, step = '') {
@@ -401,14 +423,14 @@ function answerMode(mode) {
 function metrics() {
   const sum = ledger.summary(),
     q = current.quiz;
-  const openLevel = sum.placement ? practiceCeiling(sum.placement) : current.grade;
+  const openLevel = maxGrade(sum);
   $('count-reviewed').textContent = sum.reviewed;
   $('count-correct').textContent = sum.correct;
   $('level-caption').textContent = q
     ? 'Quiz · ' + q.count + ' reviewed · ' + q.misses + ' of 5 misses'
-    : sum.placement
-      ? 'Practice through ' + levelLabel(openLevel)
-      : levelLabel(current.grade) + ' practice';
+    : 'Practice through ' +
+      levelLabel(openLevel) +
+      (practiceAssignment?.level ? ' · Instructor assigned' : '');
   $('level-dots').innerHTML = Array.from(
     { length: MAX_LEVEL },
     (_, i) => '<b class="' + (i < openLevel ? 'filled' : '') + '"></b>'
@@ -428,8 +450,6 @@ function render() {
   $('practice-nav').classList.toggle('current', !q);
   $('quiz-nav').classList.toggle('current', !!q);
   $('grade').innerHTML = gradeOptions(q ? MAX_LEVEL : maxGrade(), current.grade);
-  if (!q && historyPractice && current.grade > maxGrade())
-    $('grade').add(new Option(levelLabel(current.grade), String(current.grade), true, true));
   $('grade').disabled = !!q || busy;
   document.querySelector('.level-control label').textContent = q
     ? 'Question level'
@@ -508,6 +528,19 @@ function render() {
   discussion.refresh();
 }
 function installDesk(d, requestIntro = false) {
+  if (d.mode === 'practice' && d.grade > maxGrade()) {
+    // Keep unfinished work for the next time this level is available in this tab.
+    if (!d.review && (d.work?.length || d.answer?.length || d.typed?.trim()))
+      write('paused-desk:' + profileId() + ':' + d.grade, d, true);
+    if (historyPractice) {
+      historyPractice = false;
+      write(practiceDraftKey(), null, true);
+      const previous = read(normalDraftKey(), null, true);
+      if (validDraft(previous)) return installDesk(previous);
+    }
+    d = newDesk(maxGrade());
+    requestIntro = true;
+  }
   discussion.reset();
   requestNumber++;
   restoring = true;
@@ -561,10 +594,20 @@ async function introduce() {
 }
 function startPractice(grade, sequence = 0) {
   const old = current;
+  grade = bound(grade, maxGrade());
+  if (!sequence && !historyPractice) {
+    const key = 'paused-desk:' + profileId() + ':' + grade;
+    const paused = read(key, null, true);
+    if (validDraft(paused) && paused.mode === 'practice' && paused.grade === grade) {
+      installDesk(paused);
+      write(key, null, true);
+      scrollDesk();
+      return;
+    }
+  }
   const sameHistoryLevel = historyPractice && grade === old?.grade;
-  const allowed = sameHistoryLevel ? Math.max(maxGrade(), grade) : maxGrade();
   const skill = sameHistoryLevel ? old.historySkill : undefined;
-  const next = newDesk(bound(grade, allowed), null, sequence, old?.problem, skill);
+  const next = newDesk(grade, null, sequence, old?.problem, skill);
   if (historyPractice) {
     next.historySkill = skill ?? preferences.skills?.[next.grade] ?? '';
     next.practiceSource = old.practiceSource;
@@ -634,6 +677,10 @@ async function checkWork() {
     return;
   }
   if (busy) return;
+  if (current.mode === 'practice' && current.grade > maxGrade()) {
+    reconcilePracticeAccess();
+    return;
+  }
   if (current.review) {
     if (current.quiz?.done) {
       placementResult();
@@ -691,6 +738,8 @@ async function checkWork() {
     render();
     capture();
     showFeedback();
+  } finally {
+    if (current?.mode === 'practice' && current.grade > maxGrade()) reconcilePracticeAccess();
   }
 }
 function confirmChange(title, body, label, run) {
@@ -731,7 +780,13 @@ function startQuizDialog() {
   showDialog(
     'Placement quiz',
     'Find your practice level',
-    '<p>Start at a familiar grade. Correct answers across different skills move you up. A missed answer leads to a closer look at that skill.</p><p>The quiz ends after five misses, after 56 questions, or when you pass Calculus BC. You can practice one level beyond the highest level you pass, up to Calculus BC, and revisit any earlier level.</p><label class="dialog-field" for="quiz-start-grade">Starting grade <select id="quiz-start-grade">' +
+    '<p>Choose a familiar level for the first quiz question. Pass a level across different skills to unlock the next one for practice. A missed answer leads to a closer look at that skill.</p><p>The quiz ends after five misses, 56 questions, or a Calculus BC pass.</p>' +
+      (practiceAssignment?.level
+        ? '<p>' +
+          esc(describePracticeAccess()) +
+          ' This assignment stays in effect after the quiz.</p>'
+        : '') +
+      '<label class="dialog-field" for="quiz-start-grade">First quiz level <select id="quiz-start-grade">' +
       gradeOptions(MAX_LEVEL, current.grade) +
       '</select></label><small>Your current practice problem will be replaced.</small><div class="dialog-actions"><button class="primary" id="start-quiz">Start quiz</button><button class="outline-btn" id="cancel-quiz">Keep practicing</button></div>'
   );
@@ -749,7 +804,7 @@ function placementResult() {
   const q = current.quiz;
   if (!q?.done) return;
   const assessed = quizPlacement(q);
-  const next = practiceCeiling(assessed);
+  const next = maxGrade();
   showDialog(
     'Placement complete',
     'Practice at ' + levelLabel(next),
@@ -758,7 +813,12 @@ function placementResult() {
       ' of ' +
       q.count +
       ' questions correctly. ' +
-      esc(describePracticeAccess(assessed)) +
+      esc(
+        assessed.passed
+          ? 'This quiz recorded a pass at ' + levelLabel(assessed.grade) + '. '
+          : 'This quiz did not record a level pass. '
+      ) +
+      esc(describePracticeAccess()) +
       '</p><div class="dialog-actions"><button class="primary" id="practice-result">Practice ' +
       esc(levelLabel(next)) +
       '</button><button class="outline-btn" id="result-notes">Review last answer</button></div>'
@@ -783,11 +843,7 @@ function progressDialog() {
       ' correct out of ' +
       sum.reviewed +
       ' problems reviewed on the first try.</p><p>' +
-      esc(
-        sum.placement
-          ? describePracticeAccess(sum.placement)
-          : 'Complete a placement quiz to set your practice level.'
-      ) +
+      esc(describePracticeAccess()) +
       '</p>' +
       '<section id="timing-history"></section>' +
       (items.length
@@ -813,6 +869,44 @@ function progressDialog() {
   renderTrends($('timing-history'), sum, { level: current.grade });
   $('close-progress').onclick = () => $('dialog').close();
 }
+function reconcilePracticeAccess() {
+  if (!current || !user) return;
+  historyView.refreshAccess();
+  if (busy) return;
+  if (current.mode === 'practice' && current.grade > maxGrade()) {
+    capture();
+    installDesk(current);
+    toast('Your highest practice level is now ' + levelLabel(maxGrade()) + '.');
+  } else render();
+  if ($('dialog').open && $('close-progress')) progressDialog();
+  if ($('dialog').open && $('practice-result')) placementResult();
+}
+function refreshPracticeSetting(force = false) {
+  if (!user) return Promise.resolve();
+  if (settingRequest && !force) return settingRequest;
+  const profile = user;
+  const request = studentPracticeSetting(profile.id)
+    .then(
+      (setting) => {
+        if (user !== profile || settingRequest !== request) return;
+        const level = setting?.level;
+        const next = Number.isInteger(level) && level >= 1 && level <= MAX_LEVEL ? { level } : null;
+        const changed = !practiceSettingKnown || practiceAssignment?.level !== next?.level;
+        practiceAssignment = next;
+        practiceSettingKnown = true;
+        write('practice-assignment:' + profile.id, next ?? { level: null });
+        if (changed) reconcilePracticeAccess();
+      },
+      () => {
+        // Keep this account's last confirmed setting during a connection failure.
+      }
+    )
+    .finally(() => {
+      if (settingRequest === request) settingRequest = null;
+    });
+  settingRequest = request;
+  return request;
+}
 function useProfile(profile) {
   if (expanded) expandBoard();
   capture();
@@ -824,15 +918,25 @@ function useProfile(profile) {
   historyReady = Promise.resolve();
   archive = profile ? new HistoryStore(profile) : null;
   historyPractice = false;
+  current = null;
+  requestNumber++;
+  settingRequest = null;
+  practiceAssignment = profile ? read('practice-assignment:' + profile.id, null) : null;
+  practiceSettingKnown =
+    practiceAssignment?.level === null ||
+    (Number.isInteger(practiceAssignment?.level) &&
+      practiceAssignment.level >= 1 &&
+      practiceAssignment.level <= MAX_LEVEL);
   user = profile;
   ledger = new Progress(profile);
   preferences = profile
     ? read('practice-preferences:' + profile.id, { timed: false, skills: {} })
     : { timed: false, skills: {} };
-  $('desk').hidden = !profile;
-  $('navigation').hidden = !profile;
-  $('login-gate').hidden = !!profile;
-  $('login-status').textContent = '';
+  $('desk').hidden = true;
+  $('navigation').hidden = true;
+  $('login-gate').hidden = false;
+  $('login-start').hidden = !!profile;
+  $('login-status').textContent = profile ? 'Loading your placement and practice level…' : '';
   $('account-name').textContent = profile?.name ?? 'Sign in';
   $('admin-nav').hidden = true;
   if (!profile) {
@@ -840,8 +944,6 @@ function useProfile(profile) {
     workBoard.restore([]);
     answerBoard.restore([]);
     $('typed').value = '';
-    current = null;
-    requestNumber++;
     timer.reset(null, false);
     renderBoardReview(null);
     $('note-text').textContent = '';
@@ -854,39 +956,22 @@ function useProfile(profile) {
   const priorPractice = read(practiceDraftKey(), null, true);
   historyPractice = validDraft(priorPractice) && priorPractice.mode === 'practice';
   const draft = historyPractice ? priorPractice : priorDesk;
-  const newProfileDesk = !validDraft(draft);
-  const d = validDraft(draft) ? draft : newDesk(suggestedPracticeLevel(ledger.summary().placement));
-  installDesk(d, !!profile && !validDraft(draft));
   void roster.onLogin(profile);
   const store = archive;
   void store.sync().catch(() => {});
-  historyReady = ledger.sync(() => {
+  historyReady = Promise.all([ledger.sync(), refreshPracticeSetting()]).then(() => {
     if (store !== archive) return;
     if (validDraft(draft)) ledger.recoverLastReview(draft);
     restoreHistory(draft);
     if (historyPractice && priorDesk !== draft && validDraft(priorDesk) && priorDesk.review)
       restoreHistory(priorDesk);
-    const placement = ledger.summary().placement;
-    const allowedLevel = practiceCeiling(placement);
-    const untouched =
-      newProfileDesk &&
-      current === d &&
-      !current.review &&
-      !busy &&
-      !workBoard.hasInk() &&
-      !answerBoard.hasInk() &&
-      !$('typed').value.trim();
-    if (
-      current.mode === 'practice' &&
-      !historyPractice &&
-      placement &&
-      (current.grade > allowedLevel || (untouched && current.grade !== allowedLevel))
-    )
-      startPractice(allowedLevel);
-    else render();
+    $('desk').hidden = false;
+    $('navigation').hidden = false;
+    $('login-gate').hidden = true;
+    installDesk(validDraft(draft) ? draft : newDesk(maxGrade()), !validDraft(draft));
     void roster.publish();
+    if (location.hash === '#history') openHistory();
   });
-  if (location.hash === '#history') openHistory();
 }
 function openAccount() {
   if (user) {
@@ -945,7 +1030,6 @@ function openAccount() {
             write('connected', true);
             $('dialog').close();
             useProfile(profile);
-            toast('Tutor connected. Your practice desk is ready.');
           } catch (error) {
             if (button.isConnected) {
               $('sign-message').textContent = error.message;
@@ -1102,14 +1186,14 @@ $('practice-nav').onclick = () => {
     return;
   }
   if (current.quiz.done) {
-    startPractice(practiceCeiling(quizPlacement(current.quiz)));
+    startPractice(maxGrade());
     return;
   }
   confirmChange(
     'Leave this quiz?',
     'Your completed reviews are saved. Leaving ends this quiz before it assigns a placement.',
     'Return to practice',
-    () => startPractice(suggestedPracticeLevel(ledger.summary().placement))
+    () => startPractice(maxGrade())
   );
 };
 function openQuiz() {
@@ -1177,7 +1261,7 @@ $('mark-previous').onclick = async () => {
     toast(error.message);
   } finally {
     busy = false;
-    render();
+    reconcilePracticeAccess();
   }
 };
 $('login-start').onclick = () => openAccount();
@@ -1243,7 +1327,15 @@ document.addEventListener('keydown', (e) => {
 window.addEventListener('pagehide', capture);
 window.addEventListener('online', () => {
   if (archive) void archive.sync().catch(() => {});
+  void refreshPracticeSetting();
 });
+window.addEventListener('focus', () => void refreshPracticeSetting());
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void refreshPracticeSetting();
+});
+window.setInterval(() => {
+  if (!document.hidden && user) void refreshPracticeSetting();
+}, 60000);
 timerBinding = bindQuestionTimer(timer, { output: $('time-display'), onSave: capture });
 window.addEventListener('hashchange', () => {
   if (location.hash === '#history') {

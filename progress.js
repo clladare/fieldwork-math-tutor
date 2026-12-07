@@ -67,6 +67,7 @@ const empty = () => ({
   correct: 0,
   skills: {},
   placement: null,
+  highestPlacement: null,
   last: null,
   updated: 0,
   ids: [],
@@ -85,6 +86,24 @@ function safeRecord(value) {
     Array.isArray(value.ids)
   );
 }
+
+// A device can have a recent assessment below a level it passed earlier.
+// Grade-only records from older versions can also supply that evidence.
+function highestPass(...placements) {
+  let highest = null;
+  for (const placement of placements) {
+    if (!count(placement?.at) || !normalizePlacement(placement)?.passed) continue;
+    if (
+      !highest ||
+      placement.grade > highest.grade ||
+      (placement.grade === highest.grade && placement.at > highest.at)
+    ) {
+      highest = placement;
+    }
+  }
+  return highest;
+}
+
 export class Progress {
   constructor(user) {
     this.user = user;
@@ -101,11 +120,26 @@ export class Progress {
     if (!write(this.key, this.records)) this.syncState = 'Browser storage unavailable';
   }
   merge(id, record) {
-    if (
-      (safeRecord(record) || dailyRecord(record)) &&
-      (!Object.hasOwn(this.records, id) || record.updated > this.records[id]?.updated)
-    )
-      this.records[id] = record;
+    if (!safeRecord(record) && !dailyRecord(record)) return;
+    const current = this.records[id];
+    const incomingWins = !Object.hasOwn(this.records, id) || record.updated > current?.updated;
+    if (safeRecord(current) && safeRecord(record)) {
+      const newer = incomingWins ? record : current;
+      const older = incomingWins ? current : record;
+      const newestPass = highestPass(newer.highestPlacement, newer.placement);
+      const highest = highestPass(newestPass, older.highestPlacement, older.placement);
+      // An older tab may have saved a newer assessment without the highest pass.
+      // Only this device can publish a repaired revision of its own record.
+      if (highest !== newestPass) {
+        this.records[id] = {
+          ...newer,
+          highestPlacement: highest,
+          updated: id === device ? Math.max(Date.now(), (newer.updated || 0) + 1) : newer.updated,
+        };
+        return;
+      }
+    }
+    if (incomingWins) this.records[id] = record;
   }
   async sync(onSync) {
     if (!this.user) return;
@@ -128,7 +162,7 @@ export class Progress {
     } catch {
       this.syncState = 'Saved here · sync pending';
     }
-    if (this.active) onSync();
+    if (this.active) onSync?.();
   }
   upload(ids = [device]) {
     if (!this.user) return Promise.resolve();
@@ -177,6 +211,11 @@ export class Progress {
     for (const record of Object.values(this.records).filter(safeRecord)) {
       out.reviewed += record.reviewed;
       out.correct += record.correct;
+      out.highestPlacement = highestPass(
+        out.highestPlacement,
+        record.highestPlacement,
+        record.placement
+      );
       if (record.placement?.at > (out.placement?.at ?? 0)) {
         const placement = normalizePlacement(record.placement);
         if (placement) out.placement = { ...record.placement, ...placement };
@@ -192,6 +231,7 @@ export class Progress {
         }
       }
     }
+    if (out.highestPlacement) out.highestPlacement = { ...out.highestPlacement, passed: true };
     out.recent = this.historicalReviews().slice(0, maxRecent);
     return out;
   }
@@ -307,7 +347,11 @@ export class Progress {
     record.correct += Number(correct);
     record.updated = Math.max(t, (record.updated ?? 0) + 1);
     const result = normalizePlacement(placement);
-    if (result) record.placement = { ...result, at: t };
+    if (result) {
+      const assessment = { ...result, at: t };
+      record.highestPlacement = highestPass(record.highestPlacement, record.placement, assessment);
+      record.placement = assessment;
+    }
     record.last = { skill: label, correct, at: t };
     record.ids = [...record.ids.slice(-63), problem.id];
     const recent = Array.isArray(record.recent) ? record.recent : [];

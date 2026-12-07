@@ -96,6 +96,7 @@ function buildView() {
           </div>
           <div class="history-resultbar"><span data-info="result"></span><span data-info="when"></span><span data-info="time"></span>
             <button class="primary" type="button" data-control="practice">Practice this problem</button>
+            <small data-info="practice-access" role="status" hidden></small>
           </div>
           <div class="history-sheet">
             <div class="history-work">
@@ -355,6 +356,19 @@ function buildView() {
     }
   }
 
+  function refreshAccess() {
+    if (!activeRow || !source || !sheet) return;
+    const limit = source.getPracticeCeiling?.();
+    const locked =
+      !source.readOnly &&
+      Number.isInteger(limit) &&
+      Math.max(activeRow.grade || 0, sheet.problem?.grade || 0) > limit;
+    control('practice').disabled = locked;
+    setText(
+      info('practice-access'),
+      locked ? 'Your highest practice level is ' + levelLabel(limit) + '.' : ''
+    );
+  }
   function displayDetail(row, saved, discussions = {}) {
     // A completed quiz is now a practice discussion. Keep its recorded mode and score on the row.
     sheet = saved
@@ -401,7 +415,7 @@ function buildView() {
     const exact = canReplay(saved?.problem);
     practice.hidden = source.readOnly || !source.practice || (!exact && !row.skill);
     practice.textContent = exact ? 'Practice this problem' : 'Practice this skill';
-    practice.disabled = false;
+    refreshAccess();
     talk.refresh();
     info('prompt').focus({ preventScroll: true });
     dialog.scrollTop = 0;
@@ -499,7 +513,7 @@ function buildView() {
       if (token === generation)
         setText($('#history-detail-status'), error.message || 'Practice could not be opened.');
     } finally {
-      if (token === generation) control('practice').disabled = false;
+      if (token === generation) refreshAccess();
     }
   };
   control('close').onclick = () => dialog.close();
@@ -520,6 +534,7 @@ function buildView() {
   }
   dialog.addEventListener('close', release);
   return {
+    refreshAccess,
     open(options) {
       source = options;
       clearDetail();
@@ -545,6 +560,9 @@ function buildView() {
 export function createHistoryView() {
   let view;
   return {
+    refreshAccess() {
+      view?.refreshAccess();
+    },
     open(options) {
       view ||= buildView();
       return view.open(options);

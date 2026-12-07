@@ -9,6 +9,7 @@ import {
   MAX_LEVEL,
   levels,
   levelLabel,
+  normalizePlacement,
   practiceCeiling,
   quizPlacement,
 } from '../curriculum.js';
@@ -74,7 +75,8 @@ function answer(quiz, correct) {
 }
 
 test('passing a level unlocks its successor and the Grade 1 starting floor needs evidence', () => {
-  assert.equal(practiceCeiling(null), MAX_LEVEL);
+  assert.equal(practiceCeiling(null), 1);
+  assert.equal(practiceCeiling(undefined), 1);
   const floors = [newQuiz(1), answer(newQuiz(1), true)];
   for (let quiz of floors) {
     for (let miss = 0; miss < 5; miss++) quiz = answer(quiz, false);
@@ -95,6 +97,51 @@ test('passing a level unlocks its successor and the Grade 1 starting floor needs
   assert.equal(levelLabel(practiceCeiling(quizPlacement(middleSchool))), 'Algebra I');
   assert.equal(practiceCeiling({ grade: MAX_LEVEL, passed: true }), MAX_LEVEL);
   assert.equal(practiceCeiling({ grade: MAX_LEVEL }), MAX_LEVEL);
+});
+
+test('a high diagnostic starting level and incomplete or failed results do not grant practice access', () => {
+  let quiz = newQuiz(MAX_LEVEL);
+  assert.equal(quiz.grade, MAX_LEVEL);
+  quiz = answer(quiz, true);
+  for (let miss = 0; miss < 5; miss++) quiz = answer(quiz, false);
+  assert.equal(quiz.done, true);
+  assert.deepEqual(quizPlacement(quiz), { grade: 1, passed: false });
+  assert.equal(practiceCeiling(quizPlacement(quiz)), 1);
+  for (const placement of [
+    { grade: 8, passed: false },
+    { grade: 8, passed: 'true' },
+    { grade: 15 },
+  ]) {
+    assert.equal(practiceCeiling(placement), 1);
+  }
+  assert.deepEqual(normalizePlacement({ grade: 8, passed: false }), { grade: 1, passed: false });
+  const passedSkills = gradeSkills(8)
+    .slice(0, 3)
+    .map((skill) => skill.id);
+  assert.deepEqual(
+    quizPlacement({
+      level: 12,
+      records: {
+        12: { correctSkills: ['unknown', 'unknown', 'unrecognized'] },
+        9: { correctSkills: Array(4).fill(gradeSkills(9)[0].id) },
+        8: { correctSkills: passedSkills },
+      },
+    }),
+    { grade: 8, passed: true }
+  );
+});
+
+test('an instructor assignment sets the exact ceiling until quiz-based access is restored', () => {
+  const placed = { grade: 8, passed: true };
+  for (const level of [1, 2, 9, MAX_LEVEL]) {
+    assert.equal(practiceCeiling(null, { level }), level);
+    assert.equal(practiceCeiling(placed, { level }), level);
+  }
+  assert.equal(practiceCeiling(placed, null), 9);
+  for (const level of [0, MAX_LEVEL + 1, 2.5, '8']) {
+    assert.equal(practiceCeiling(null, { level }), 1);
+    assert.equal(practiceCeiling(placed, { level }), 9);
+  }
 });
 
 test('a correct answer advances to a different domain and two domains increase the grade', () => {

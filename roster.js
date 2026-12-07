@@ -1,6 +1,7 @@
 import { matchesOwner } from './owner.js';
 import { MAX_LEVEL, gradeSkills } from './curriculum.js';
 import { generatePerformanceReport } from './tutor.js';
+import { newPracticePair, openPracticeLevel, sealPracticeLevel } from './practice-channel.js';
 
 const adminPrefix = 'fieldwork-instructor-v1:';
 const studentPrefix = adminPrefix + 'student:';
@@ -50,15 +51,19 @@ export async function inviteUrl(id, page, ownerUuid) {
 
 // This allowlist is also applied when reading a student's untrusted shared
 // record. Account details, strokes, questions and submitted answers stay out.
+function projectPlacement(input) {
+  if (!gradeOk(input?.grade) || ('passed' in input && typeof input.passed !== 'boolean'))
+    return null;
+  const placement = { grade: input.grade, at: date(input.at) };
+  if (typeof input.passed === 'boolean') placement.passed = input.passed;
+  return placement;
+}
+
 export function reportProjection(input) {
   const reviewed = num(input?.reviewed),
     correct = Math.min(reviewed, num(input?.correct));
-  const placement = gradeOk(input?.placement?.grade)
-    ? { grade: input.placement.grade, at: date(input.placement.at) }
-    : null;
-  if (placement && typeof input.placement.passed === 'boolean') {
-    placement.passed = input.placement.passed;
-  }
+  const placement = projectPlacement(input?.placement);
+  const highestPlacement = projectPlacement(input?.highestPlacement);
   const recent = [];
   for (const item of Array.isArray(input?.recent) ? input.recent : []) {
     const skillLabel = skills.get(item?.grade + ':' + item?.skill);
@@ -109,6 +114,7 @@ export function reportProjection(input) {
     reviewed,
     correct,
     placement,
+    ...(highestPlacement ? { highestPlacement } : {}),
     recent: recent.slice(0, 20),
     daily: daily.slice(0, 200).filter((row) => !cutoff || row.day > cutoff),
   };
@@ -212,6 +218,7 @@ export async function enroll(userId, id, instructor, { shareHistory = false } = 
   const entry = { ...pending, handle: grant.handle, historyEnabled: shareHistory };
   await verifiedAccount(userId);
   await client().kv.set(enrollmentKey, entry, privateEntry);
+  await preparePracticePair(userId, id);
   return entry;
 }
 
@@ -327,11 +334,12 @@ export async function studentSnapshot(id) {
 
 // The private roster lookup and pinned share prevent caller-supplied handles
 // or invitations from selecting another account's worksheets.
-export async function instructorHistoryGrant(id) {
+export async function instructorHistoryGrant(id, { allowInvited = false } = {}) {
   requireId(id);
   if ((await ownerRead(studentKey(id)))?.id !== id)
     throw new Error('This student is not in your roster.');
   const handle = await findShare(id);
+  if (!handle && allowInvited) return null;
   if (!handle) throw new Error('This student has not connected yet.');
   const puter = await ownerClient();
   const token = puter.authToken;
@@ -340,6 +348,236 @@ export async function instructorHistoryGrant(id) {
     throw new Error('This student’s share is unavailable.');
   return { handle, puter, token };
 }
+
+const practiceKey = (id) => adminPrefix + 'practice:' + id + ':';
+const returnPrefix = (id) => 'fieldwork-practice:' + id + ':';
+const returnLabel = (id) => 'Fieldwork practice ' + id;
+const validLevel = (level) => level === null || gradeOk(level);
+const validStamp = (stamp) =>
+  typeof stamp === 'string' && /^\d{14}-[0-9a-f-]{36}$/.test(stamp) && isUuid(stamp.slice(15));
+
+function validatePracticePair(pair, invite, student) {
+  if (
+    pair?.v !== 1 ||
+    pair.invite !== invite ||
+    !isUuid(pair.student) ||
+    (student && pair.student !== student) ||
+    !isUuid(pair.channel) ||
+    typeof pair.secret !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(pair.secret)
+  )
+    throw new Error('The student connection could not be verified. Reopen the practice desk.');
+  return pair;
+}
+
+function checkSession(puter, token) {
+  if (globalThis.puter !== puter || !puter.auth.isSignedIn() || puter.authToken !== token)
+    throw new Error('The signed-in account changed. Reopen the practice desk.');
+}
+
+// Older enrollments already granted this exact instructor read access to the
+// report prefix. Publish the return address through that existing relationship.
+async function preparePracticePair(userId, id) {
+  const puter = client(),
+    token = puter.authToken;
+  await verifiedAccount(userId);
+  const key = sharePrefix(id) + 'practice-pair';
+  let pair = await puter.kv.get(key);
+  if (pair == null) {
+    checkSession(puter, token);
+    await puter.kv.set(key, newPracticePair(id, userId), { onlyIfAbsent: true });
+    checkSession(puter, token);
+    pair = await puter.kv.get(key);
+  }
+  checkSession(puter, token);
+  return validatePracticePair(pair, id, userId);
+}
+
+async function settingRows(puter, token, prefix, handle) {
+  const rows = [];
+  let cursor;
+  do {
+    checkSession(puter, token);
+    const page = await puter.kv.list({
+      pattern: prefix + '*',
+      returnValues: true,
+      limit: 100,
+      ...(handle ? { optConfig: { handle } } : {}),
+      ...(cursor ? { cursor } : {}),
+    });
+    for (const row of Array.isArray(page) ? page : page.items) {
+      if (row.key.startsWith(prefix) && validStamp(row.key.slice(prefix.length)))
+        rows.push({ stamp: row.key.slice(prefix.length), value: row.value });
+    }
+    cursor = page.cursor;
+  } while (cursor);
+  checkSession(puter, token);
+  return rows.sort((a, b) => b.stamp.localeCompare(a.stamp));
+}
+
+export async function studentPracticeSetting(userId) {
+  const puter = client(),
+    token = puter.authToken;
+  if (await matchesOwner(await verifiedAccount(userId))) {
+    const setting = await instructorPracticeSetting('self');
+    checkSession(puter, token);
+    return { level: setting.level };
+  }
+  const entry = await enrollmentFor(userId);
+  checkSession(puter, token);
+  if (!entry?.handle) return null;
+  const pair = await preparePracticePair(userId, entry.id);
+  let latest, cursor, unavailable;
+  do {
+    checkSession(puter, token);
+    const page = await puter.kv.listShared({ limit: 100, ...(cursor ? { cursor } : {}) });
+    for (const share of page.items) {
+      if (share.access !== 'read' || share.label !== returnLabel(entry.id)) continue;
+      let rows;
+      try {
+        rows = await settingRows(puter, token, 'setting:', share.handle);
+      } catch (error) {
+        if (
+          !['kv_handle_not_found', 'subject_does_not_exist', 'kv_handle_access_denied'].includes(
+            error?.code
+          )
+        )
+          throw error;
+        unavailable = error;
+        continue;
+      }
+      for (const row of rows) {
+        if (latest && row.stamp <= latest.stamp) break;
+        const change = await openPracticeLevel(pair, row.value);
+        if (change?.stamp === row.stamp && validLevel(change.level)) {
+          latest = change;
+          break;
+        }
+      }
+    }
+    cursor = page.cursor;
+  } while (cursor);
+  checkSession(puter, token);
+  if (unavailable && !latest) throw unavailable;
+  return latest ? { level: latest.level } : null;
+}
+
+async function lastInstructorChange(id) {
+  const puter = await ownerClient();
+  const rows = await settingRows(puter, puter.authToken, practiceKey(id) + 'change:');
+  const row = rows.find((row) => validLevel(row.value?.level));
+  return row ? { stamp: row.stamp, level: row.value.level } : null;
+}
+
+async function practiceRecipient(id) {
+  const grant = await instructorHistoryGrant(id, { allowInvited: true });
+  if (!grant) return null;
+  const record = await grant.puter.kv.get('practice-pair', { handle: grant.handle });
+  checkSession(grant.puter, grant.token);
+  return record == null ? null : validatePracticePair(record, id);
+}
+
+export async function instructorPracticeSetting(id) {
+  if (id === 'self') {
+    const setting = await ownerRead(practiceKey('self') + 'setting');
+    return { level: gradeOk(setting?.level) ? setting.level : null, delivery: 'ready' };
+  }
+  const pair = await practiceRecipient(id);
+  const change = await lastInstructorChange(id);
+  if (!change) return { level: null, delivery: 'ready' };
+  if (!pair) return { level: change.level, delivery: 'awaiting-student' };
+  const marker = await ownerRead(practiceKey(id) + 'sent:' + change.stamp);
+  if (marker?.channel === pair.channel) {
+    const puter = await ownerClient(),
+      token = puter.authToken;
+    let cursor;
+    do {
+      checkSession(puter, token);
+      const page = await puter.kv.listSharedByMe({
+        state: 'live',
+        limit: 100,
+        ...(cursor ? { cursor } : {}),
+      });
+      checkSession(puter, token);
+      if (
+        page.items.some(
+          (grant) =>
+            grant.handle === marker.handle &&
+            grant.access === 'read' &&
+            grant.prefix === returnPrefix(id)
+        )
+      )
+        return { level: change.level, delivery: 'ready' };
+      cursor = page.cursor;
+    } while (cursor);
+    return { level: change.level, delivery: 'needs-permission' };
+  }
+  // The instructor approved this student-specific prefix when saving the
+  // pending change. Once the student connects we can finish without a prompt.
+  try {
+    await deliverPracticeChange(pair, change);
+  } catch (error) {
+    if (error?.code !== 'events_kv_handle_not_delegated') throw error;
+    return { level: change.level, delivery: 'needs-permission' };
+  }
+  return { level: change.level, delivery: 'ready' };
+}
+
+async function deliverPracticeChange(pair, change) {
+  const puter = await ownerClient(),
+    token = puter.authToken;
+  const prefix = returnPrefix(pair.invite);
+  // Reissuing the tuple is idempotent and also repairs a revoked grant on Save.
+  const grant = await puter.kv.share({
+    prefix,
+    recipient: { uid: pair.student },
+    access: 'read',
+    label: returnLabel(pair.invite),
+    notify: false,
+  });
+  checkSession(puter, token);
+  if (!grant?.handle || grant.access !== 'read')
+    throw new Error('Puter could not share the practice level.');
+  const envelope = await sealPracticeLevel(pair, change);
+  checkSession(puter, token);
+  await puter.kv.set(prefix + 'setting:' + change.stamp, envelope);
+  await ownerWrite(practiceKey(pair.invite) + 'sent:' + change.stamp, {
+    channel: pair.channel,
+    handle: grant.handle,
+  });
+}
+
+export async function setInstructorPracticeSetting(id, level) {
+  if (!validLevel(level)) throw new Error('Select an available practice level.');
+  if (id === 'self') {
+    await ownerWrite(practiceKey('self') + 'setting', { level });
+    return { level, delivery: 'ready' };
+  }
+  const pair = await practiceRecipient(id);
+  const prior = await lastInstructorChange(id);
+  if (!prior && level === null) return { level, delivery: 'ready' };
+  const puter = await ownerClient(),
+    token = puter.authToken;
+  const allowed = await puter.perms.request('kvShare', {
+    prefix: returnPrefix(id),
+    access: 'read',
+  });
+  checkSession(puter, token);
+  if (!allowed)
+    throw new Error('Sharing was declined. Allow the student to read the assigned practice level.');
+  let change = prior;
+  if (!change || change.level !== level) {
+    // Immutable revisions keep overlapping saves and retries in the same order
+    // on the instructor's and student's devices, including on a slow connection.
+    const time = Math.max(Date.now(), Number(prior?.stamp.slice(0, 14) || 0) + 1);
+    const stamp = String(time).padStart(14, '0') + '-' + crypto.randomUUID();
+    change = { level, stamp };
+    await ownerWrite(practiceKey(id) + 'change:' + stamp, { level }, createOnly);
+  }
+  if (pair) await deliverPracticeChange(pair, change);
+  return instructorPracticeSetting(id);
+}
+
 export async function readNotes(id) {
   if (id !== 'self') requireId(id);
   return ownerRead(notesKey(id));

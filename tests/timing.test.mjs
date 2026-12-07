@@ -199,6 +199,7 @@ test('historical placements resolve at read time and new pass evidence survives 
   const ledger = new Progress(null);
   const previous = ledger.summary().placement;
   assert.deepEqual(previous, { grade: 8, at: stamp, source: 'quiz', passed: true });
+  assert.deepEqual(ledger.summary().highestPlacement, previous);
   assert.equal(practiceCeiling(previous), 9);
   let now = stamp;
   t.mock.method(Date, 'now', () => ++now);
@@ -210,10 +211,35 @@ test('historical placements resolve at read time and new pass evidence survives 
     [{ grade: 14, passed: true }, 14, true, 14],
   ].entries()) {
     assert.ok(ledger.submit(problem('placement-' + i), false, placement, { mode: 'quiz' }));
-    const saved = new Progress(null).summary().placement;
+    const summary = new Progress(null).summary();
+    const saved = summary.placement;
     assert.deepEqual(saved, { grade, passed, at: now });
     assert.equal(practiceCeiling(saved), limit);
+    assert.equal(practiceCeiling(summary.highestPlacement), Math.max(9, limit));
   }
+});
+
+test('a weaker retest on the same device preserves the best pass across reloads and older tabs', (t) => {
+  mockStorage(t);
+  const ledger = new Progress(null);
+  let now = 1000;
+  t.mock.method(Date, 'now', () => ++now);
+  assert.equal(ledger.summary().highestPlacement, null);
+  ledger.submit(problem('advanced'), true, { grade: 9, passed: true }, { mode: 'quiz' });
+  const best = ledger.summary().placement;
+  ledger.submit(problem('retest'), false, { grade: 8, passed: false }, { mode: 'quiz' });
+  const restored = new Progress(null);
+  assert.deepEqual(restored.summary().highestPlacement, best);
+  assert.equal(restored.summary().placement.passed, false);
+  const [deviceId, record] = Object.entries(restored.records).find(([, row]) => row.ids);
+  const olderClient = { ...record, placement: { grade: 2, at: ++now }, updated: now };
+  delete olderClient.highestPlacement;
+  write(restored.key, { [deviceId]: olderClient });
+  restored.store();
+  const merged = new Progress(null).summary();
+  assert.deepEqual(merged.highestPlacement, best);
+  assert.equal(merged.placement.grade, 2);
+  assert.equal(practiceCeiling(merged.highestPlacement), 10);
 });
 
 test('daily trends weight only first, correct timed responses; legacy counts stay intact', (t) => {

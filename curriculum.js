@@ -21,19 +21,22 @@ const pick = (values) => values[int(0, values.length - 1)];
 const gradeNumber = (value) => Math.min(MAX_LEVEL, Math.max(1, Math.floor(Number(value)) || 1));
 export const levelLabel = (value) => levels[gradeNumber(value) - 1].label;
 
-// Grade 1 doubles as the starting floor. Every higher placement could only
-// have been awarded after the student demonstrated that level in the quiz.
+// Old quiz results omitted 'passed'. A recorded grade above the Grade 1 floor
+// was only awarded after a pass in those versions.
 export function normalizePlacement(placement) {
   const grade = typeof placement === 'number' ? placement : placement?.grade;
   if (!Number.isInteger(grade) || grade < 1 || grade > MAX_LEVEL) return null;
-  return { grade, passed: grade > 1 || placement?.passed === true };
+  const passed = placement?.passed;
+  if (passed !== undefined && typeof passed !== 'boolean') return null;
+  if (passed === true || (passed === undefined && grade > 1)) return { grade, passed: true };
+  return { grade: 1, passed: false };
 }
 
-export function practiceCeiling(placement) {
-  if (placement == null) return MAX_LEVEL;
+export function practiceCeiling(placement, assignment = null) {
+  const assigned = assignment?.level;
+  if (Number.isInteger(assigned) && assigned >= 1 && assigned <= MAX_LEVEL) return assigned;
   const result = normalizePlacement(placement);
-  if (!result) return 1;
-  return Math.min(MAX_LEVEL, result.grade + Number(result.passed));
+  return result?.passed ? Math.min(MAX_LEVEL, result.grade + 1) : 1;
 }
 const gcd = (a, b) => (b === 0 ? Math.abs(a) : gcd(b, a % b));
 
@@ -826,10 +829,13 @@ function requiredSkills(grade) {
 }
 
 export function quizPlacement(quiz) {
-  const grade = quiz?.level;
-  const skills = quiz?.records?.[grade]?.correctSkills;
-  const passed = Array.isArray(skills) && new Set(skills).size >= requiredSkills(grade);
-  return normalizePlacement({ grade, passed }) ?? { grade: 1, passed: false };
+  for (let grade = MAX_LEVEL; grade >= 1; grade--) {
+    const correct = quiz?.records?.[grade]?.correctSkills;
+    if (!Array.isArray(correct)) continue;
+    const demonstrated = skills[grade].filter(([id]) => correct.includes(id));
+    if (demonstrated.length >= requiredSkills(grade)) return { grade, passed: true };
+  }
+  return { grade: 1, passed: false };
 }
 
 function nextSkill(quiz, grade, previous) {

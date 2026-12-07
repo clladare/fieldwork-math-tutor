@@ -8,7 +8,9 @@ Sign in with a personal Puter account to practice math from Grade 1 through Calc
 
 Expand the whiteboard to keep the question above your work. Choose **Pan** and drag to make room in any direction. With touch, use two fingers to pan or pinch to zoom. The zoom controls work with a mouse, and **Fit all writing** brings the whole solution back into view. Submitting sends the full written solution, including work beyond the current screen.
 
-The math track covers 73 skills across 14 levels. Grades 1–8 lead into Algebra I, Geometry, Algebra II, Precalculus, Calculus AB, and Calculus BC. Each problem has a checked solution and worked explanation. Practice can mix skills or repeat a selected skill. A placement quiz can begin at any course, probes missed skills, and ends after five misses, mastery at the top course, or 56 questions. The highest level passed unlocks the next course for practice, and all earlier levels stay available. For example, a saved Grade 8 pass unlocks Algebra I. A learner who has yet to pass Grade 1 starts there. Passing Calculus BC opens the entire track.
+New students start with Grade 1 practice. The placement quiz can start at any course so an experienced student can demonstrate what they know. Passing a level unlocks the next course and all earlier levels. For example, passing Grade 8 unlocks Algebra I. The highest recorded pass carries forward across quizzes. An instructor can set a different highest practice level from the student’s roster record.
+
+The math track covers 73 skills across 14 levels. Grades 1–8 lead into Algebra I, Geometry, Algebra II, Precalculus, Calculus AB, and Calculus BC. Practice can mix skills or repeat a selected skill. A placement quiz probes missed skills and ends after five misses, mastery at the top course, or 56 questions.
 
 ## Ask about a step
 
@@ -18,7 +20,7 @@ Conversations are saved with the reviewed problem. When you send a question, the
 
 ## Problem history
 
-Open **History** to browse checked problems by subject, skill, level, practice or quiz, and correct or incorrect result. Select a problem to see the submitted work, answer, corrections and discussion. A past quiz opens for follow-up questions in practice mode. **Practice this problem** starts the same question with a clean board and a separate score. You can continue practicing that skill or use **Return to previous session** to go back to the practice or placement question you left.
+Open **History** to browse checked problems by subject, skill, level, practice or quiz, and correct or incorrect result. Select a problem to see the submitted work, answer, corrections and discussion, including at levels above the current practice limit. A past quiz opens for follow-up questions in practice mode. At an unlocked level, **Practice this problem** starts the same question with a clean board and a separate score. You can continue practicing that skill or use **Return to previous session** to go back to the practice or placement question you left.
 
 Earlier versions kept recent feedback and one board per tab. History recovers these records when available. For older summary-only entries, you can ask the tutor about the saved result or practice the recorded skill. A private worksheet file can be attached to its matching original result in the [worksheet viewer](./review.html).
 
@@ -29,6 +31,8 @@ Choose a level and skill, then select **Timed practice**. Each new question star
 ## Instructor access
 
 The designated instructor sees **Instructor** after signing in. Create a named student and give the private invitation link to that learner. The student opens it, signs in with their own Puter account, and accepts read-only sharing. Open a student record for placement, problem history, and timed trends. Students who joined with summary-only sharing can enable worksheet access from **Manage instructor sharing** in their account. **Generate notes** summarizes up to 20 recent first-scored reviews and recommends specific areas to practice. The instructor can also open **My account**.
+
+To change a student's access, open **Instructor**, select the student, choose their **Highest practice level**, and select **Save level**. The student can practice that level and all earlier levels. Choose **Grade 1** to reset practice to the beginning, or **Use quiz placement** to return to the highest level their quizzes unlocked. Changing this setting preserves their quiz results and problem history. The student's open desk checks for changes when they return to the tab and once a minute while it is visible.
 
 Puter enforces account-specific storage and the read-only grant to the instructor. The public app pins a fingerprint of the instructor’s verified identity. Each student can stop sharing from their account menu. Instructor notes are stored in the instructor’s private account. [Puter KV sharing](https://docs.puter.com/KV/share/)
 
