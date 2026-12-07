@@ -1,5 +1,5 @@
 import { matchesOwner } from './owner.js';
-import { MAX_LEVEL, gradeSkills } from './curriculum.js';
+import { MAX_LEVEL, gradeSkills, isPracticeResetId, mergeResetPasses } from './curriculum.js';
 import { generatePerformanceReport } from './tutor.js';
 import { newPracticePair, openPracticeLevel, sealPracticeLevel } from './practice-channel.js';
 
@@ -64,6 +64,8 @@ export function reportProjection(input) {
     correct = Math.min(reviewed, num(input?.correct));
   const placement = projectPlacement(input?.placement);
   const highestPlacement = projectPlacement(input?.highestPlacement);
+  const resetPasses = {};
+  mergeResetPasses(resetPasses, input?.resetPasses);
   const recent = [];
   for (const item of Array.isArray(input?.recent) ? input.recent : []) {
     const skillLabel = skills.get(item?.grade + ':' + item?.skill);
@@ -115,6 +117,7 @@ export function reportProjection(input) {
     correct,
     placement,
     ...(highestPlacement ? { highestPlacement } : {}),
+    resetPasses,
     recent: recent.slice(0, 20),
     daily: daily.slice(0, 200).filter((row) => !cutoff || row.day > cutoff),
   };
@@ -266,7 +269,13 @@ export async function publishProjection(userId, summary) {
   const key = sharePrefix(entry.id) + 'snapshot:' + publisherId(entry.id);
   await verifiedAccount(userId);
   const prior = await client().kv.get(key);
-  if (num(prior?.summary?.reviewed) > value.summary.reviewed) return false;
+  if (num(prior?.summary?.reviewed) > value.summary.reviewed) {
+    const summary = reportProjection(prior.summary);
+    if (!mergeResetPasses(summary.resetPasses, value.summary.resetPasses)) return false;
+    value.summary = summary;
+  } else {
+    mergeResetPasses(value.summary.resetPasses, prior?.summary?.resetPasses);
+  }
   await verifiedAccount(userId);
   await client().kv.set(key, value);
   return true;
@@ -323,11 +332,16 @@ export async function studentSnapshot(id) {
     .sort(
       (a, b) => num(b.summary?.reviewed) - num(a.summary?.reviewed) || b.publishedAt - a.publishedAt
     );
+  const summary = snapshots.length ? reportProjection(snapshots[0].summary) : null;
+  if (summary) {
+    for (const snapshot of snapshots)
+      mergeResetPasses(summary.resetPasses, snapshot.summary?.resetPasses);
+  }
   return {
     student,
     status: 'Connected',
     historyEnabled: snapshots[0]?.historyEnabled === true,
-    summary: snapshots.length ? reportProjection(snapshots[0].summary) : null,
+    summary,
     at: snapshots[0]?.publishedAt,
   };
 }
@@ -412,30 +426,69 @@ async function settingRows(puter, token, prefix, handle) {
     cursor = page.cursor;
   } while (cursor);
   checkSession(puter, token);
-  return rows.sort((a, b) => b.stamp.localeCompare(a.stamp));
+  return rows;
+}
+
+// A release made by older clients stored only null. Its preceding instructor
+// assignment and the immutable release ID recover the same starting point on
+// every device. New releases include the baseline even if both changes were
+// made before the student connected.
+async function newestChange(rows, readValue = (row) => row.value) {
+  let release = null;
+  for (const row of rows.sort((a, b) => b.stamp.localeCompare(a.stamp))) {
+    const value = await readValue(row);
+    if (!validLevel(value?.level)) continue;
+    if (release) {
+      const baselineLevel = value.level ?? value.baselineLevel;
+      if (gradeOk(baselineLevel)) return { ...release, baselineLevel };
+      continue;
+    }
+    const change = { stamp: row.stamp, level: value.level };
+    if (value.level !== null) return change;
+    if (gradeOk(value.baselineLevel)) {
+      return {
+        ...change,
+        baselineLevel: value.baselineLevel,
+        resetId: isPracticeResetId(value.resetId) ? value.resetId : row.stamp.slice(15),
+      };
+    }
+    release = change;
+  }
+  return release;
+}
+
+function practicePolicy(change) {
+  if (change?.level === null && gradeOk(change.baselineLevel))
+    return {
+      level: null,
+      baselineLevel: change.baselineLevel,
+      resetId: change.resetId ?? change.stamp.slice(15),
+    };
+  return { level: change?.level ?? null };
 }
 
 export async function studentPracticeSetting(userId) {
   const puter = client(),
     token = puter.authToken;
   if (await matchesOwner(await verifiedAccount(userId))) {
-    const setting = await instructorPracticeSetting('self');
+    const setting = practicePolicy(await lastInstructorChange('self'));
     checkSession(puter, token);
-    return { level: setting.level };
+    return setting;
   }
   const entry = await enrollmentFor(userId);
   checkSession(puter, token);
   if (!entry?.handle) return null;
   const pair = await preparePracticePair(userId, entry.id);
-  let latest, cursor, unavailable;
+  const changes = [];
+  let cursor, unavailable;
   do {
     checkSession(puter, token);
     const page = await puter.kv.listShared({ limit: 100, ...(cursor ? { cursor } : {}) });
     for (const share of page.items) {
       if (share.access !== 'read' || share.label !== returnLabel(entry.id)) continue;
-      let rows;
       try {
-        rows = await settingRows(puter, token, 'setting:', share.handle);
+        const rows = await settingRows(puter, token, 'setting:', share.handle);
+        for (const row of rows) changes.push(row);
       } catch (error) {
         if (
           !['kv_handle_not_found', 'subject_does_not_exist', 'kv_handle_access_denied'].includes(
@@ -444,29 +497,34 @@ export async function studentPracticeSetting(userId) {
         )
           throw error;
         unavailable = error;
-        continue;
-      }
-      for (const row of rows) {
-        if (latest && row.stamp <= latest.stamp) break;
-        const change = await openPracticeLevel(pair, row.value);
-        if (change?.stamp === row.stamp && validLevel(change.level)) {
-          latest = change;
-          break;
-        }
       }
     }
     cursor = page.cursor;
   } while (cursor);
+  const latest = await newestChange(changes, async (row) => {
+    const change = await openPracticeLevel(pair, row.value);
+    return change?.stamp === row.stamp ? change : null;
+  });
   checkSession(puter, token);
   if (unavailable && !latest) throw unavailable;
-  return latest ? { level: latest.level } : null;
+  if (latest?.level === null && !gradeOk(latest.baselineLevel)) {
+    const error = new Error(
+      'Ask your instructor to reopen your student record to finish syncing your practice level.'
+    );
+    error.code = 'practice_baseline_unavailable';
+    throw error;
+  }
+  return latest ? practicePolicy(latest) : null;
 }
 
 async function lastInstructorChange(id) {
   const puter = await ownerClient();
   const rows = await settingRows(puter, puter.authToken, practiceKey(id) + 'change:');
-  const row = rows.find((row) => validLevel(row.value?.level));
-  return row ? { stamp: row.stamp, level: row.value.level } : null;
+  const change = await newestChange(rows);
+  if (change || id !== 'self') return change;
+  // Older versions used one private value for the instructor's own level.
+  const previous = await ownerRead(practiceKey('self') + 'setting');
+  return gradeOk(previous?.level) ? { level: previous.level } : null;
 }
 
 async function practiceRecipient(id) {
@@ -478,16 +536,15 @@ async function practiceRecipient(id) {
 }
 
 export async function instructorPracticeSetting(id) {
-  if (id === 'self') {
-    const setting = await ownerRead(practiceKey('self') + 'setting');
-    return { level: gradeOk(setting?.level) ? setting.level : null, delivery: 'ready' };
-  }
+  if (id === 'self')
+    return { ...practicePolicy(await lastInstructorChange(id)), delivery: 'ready' };
   const pair = await practiceRecipient(id);
   const change = await lastInstructorChange(id);
+  const setting = practicePolicy(change);
   if (!change) return { level: null, delivery: 'ready' };
-  if (!pair) return { level: change.level, delivery: 'awaiting-student' };
+  if (!pair) return { ...setting, delivery: 'awaiting-student' };
   const marker = await ownerRead(practiceKey(id) + 'sent:' + change.stamp);
-  if (marker?.channel === pair.channel) {
+  if (marker?.channel === pair.channel && marker.resetId === setting.resetId) {
     const puter = await ownerClient(),
       token = puter.authToken;
     let cursor;
@@ -507,10 +564,10 @@ export async function instructorPracticeSetting(id) {
             grant.prefix === returnPrefix(id)
         )
       )
-        return { level: change.level, delivery: 'ready' };
+        return { ...setting, delivery: 'ready' };
       cursor = page.cursor;
     } while (cursor);
-    return { level: change.level, delivery: 'needs-permission' };
+    return { ...setting, delivery: 'needs-permission' };
   }
   // The instructor approved this student-specific prefix when saving the
   // pending change. Once the student connects we can finish without a prompt.
@@ -518,9 +575,9 @@ export async function instructorPracticeSetting(id) {
     await deliverPracticeChange(pair, change);
   } catch (error) {
     if (error?.code !== 'events_kv_handle_not_delegated') throw error;
-    return { level: change.level, delivery: 'needs-permission' };
+    return { ...setting, delivery: 'needs-permission' };
   }
-  return { level: change.level, delivery: 'ready' };
+  return { ...setting, delivery: 'ready' };
 }
 
 async function deliverPracticeChange(pair, change) {
@@ -544,35 +601,48 @@ async function deliverPracticeChange(pair, change) {
   await ownerWrite(practiceKey(pair.invite) + 'sent:' + change.stamp, {
     channel: pair.channel,
     handle: grant.handle,
+    ...(change.level === null ? { resetId: practicePolicy(change).resetId } : {}),
   });
 }
 
 export async function setInstructorPracticeSetting(id, level) {
   if (!validLevel(level)) throw new Error('Select an available practice level.');
-  if (id === 'self') {
-    await ownerWrite(practiceKey('self') + 'setting', { level });
-    return { level, delivery: 'ready' };
-  }
-  const pair = await practiceRecipient(id);
+  const pair = id === 'self' ? null : await practiceRecipient(id);
   const prior = await lastInstructorChange(id);
   if (!prior && level === null) return { level, delivery: 'ready' };
-  const puter = await ownerClient(),
-    token = puter.authToken;
-  const allowed = await puter.perms.request('kvShare', {
-    prefix: returnPrefix(id),
-    access: 'read',
-  });
-  checkSession(puter, token);
-  if (!allowed)
-    throw new Error('Sharing was declined. Allow the student to read the assigned practice level.');
+  if (id !== 'self') {
+    const puter = await ownerClient(),
+      token = puter.authToken;
+    const allowed = await puter.perms.request('kvShare', {
+      prefix: returnPrefix(id),
+      access: 'read',
+    });
+    checkSession(puter, token);
+    if (!allowed)
+      throw new Error(
+        'Sharing was declined. Allow the student to read the assigned practice level.'
+      );
+  }
   let change = prior;
   if (!change || change.level !== level) {
     // Immutable revisions keep overlapping saves and retries in the same order
     // on the instructor's and student's devices, including on a slow connection.
-    const time = Math.max(Date.now(), Number(prior?.stamp.slice(0, 14) || 0) + 1);
+    const time = Math.max(Date.now(), Number(prior?.stamp?.slice(0, 14) || 0) + 1);
     const stamp = String(time).padStart(14, '0') + '-' + crypto.randomUUID();
-    change = { level, stamp };
-    await ownerWrite(practiceKey(id) + 'change:' + stamp, { level }, createOnly);
+    const value = { level };
+    if (level === null) {
+      value.baselineLevel = prior.level;
+      // Two tabs releasing the same fixed revision refer to one quiz cycle.
+      // Only the old singleton for the instructor's own account lacks a revision.
+      if (prior.stamp) value.resetId = prior.stamp.slice(15);
+      else {
+        const key = practiceKey('self') + 'legacy-reset-id';
+        await ownerWrite(key, crypto.randomUUID(), createOnly);
+        value.resetId = await ownerRead(key);
+      }
+    }
+    change = { ...value, stamp };
+    await ownerWrite(practiceKey(id) + 'change:' + stamp, value, createOnly);
   }
   if (pair) await deliverPracticeChange(pair, change);
   return instructorPracticeSetting(id);

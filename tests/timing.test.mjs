@@ -242,6 +242,62 @@ test('a weaker retest on the same device preserves the best pass across reloads 
   assert.equal(practiceCeiling(merged.highestPlacement), 10);
 });
 
+test('reset progression keeps independent best passing quiz results across resets and devices', (t) => {
+  mockStorage(t);
+  const ledger = new Progress(null);
+  const first = crypto.randomUUID();
+  const second = crypto.randomUUID();
+  const level = (id) => {
+    const summary = new Progress(null).summary();
+    return practiceCeiling(
+      summary.highestPlacement,
+      { level: null, baselineLevel: 2, resetId: id },
+      summary.resetPasses,
+    );
+  };
+  const submit = (id, resetId, grade, passed = true, mode = 'quiz') =>
+    ledger.submit(problem(id, grade), false, { grade, passed }, { mode, resetId });
+  // A final miss can close a real quiz with an earlier pass. The pass, rather
+  // than the correctness of the terminal answer, is the evidence for promotion.
+  submit('before-reset', undefined, 11);
+  submit('in-practice', first, 10, true, 'practice');
+  submit('missed', first, 8, false);
+  submit('bad-id', 'constructor', 9);
+  assert.deepEqual(ledger.summary().resetPasses, {});
+  assert.equal(level(first), 2);
+  submit('pass-two', first, 2);
+  assert.equal(level(first), 3);
+  submit('easier-pass', first, 1);
+  assert.equal(level(first), 3);
+  assert.equal(level(second), 2);
+  submit('new-pass', second, 3);
+  assert.equal(level(second), 4);
+  const [deviceId, record] = Object.entries(ledger.records).find(([, value]) => value.ids);
+  // Merge a higher-revision record from an older client that omitted the reset map.
+  const olderClient = { ...record, updated: record.updated + 1 };
+  delete olderClient.resetPasses;
+  ledger.merge(deviceId, olderClient);
+  ledger.store();
+  assert.deepEqual(new Progress(null).summary().resetPasses, { [first]: 2, [second]: 3 });
+  assert.ok(ledger.records[deviceId].updated > olderClient.updated);
+  const remote = {
+    reviewed: 1,
+    correct: 0,
+    skills: {},
+    ids: ['remote-quiz'],
+    updated: 1,
+    resetPasses: { [first]: 6, [second]: 1, invalid: 14, [crypto.randomUUID()]: 15 },
+  };
+  ledger.merge('another-device', remote);
+  ledger.store();
+  assert.deepEqual(new Progress(null).summary().resetPasses, { [first]: 6, [second]: 3 });
+  assert.equal(level(first), 7);
+  assert.equal(level(second), 4);
+  assert.equal(ledger.summary().highestPlacement.grade, 11);
+  assert.equal(ledger.summary().reviewed, 8);
+  assert.deepEqual(new Progress({ id: 'unrelated' }).summary().resetPasses, {});
+});
+
 test('daily trends weight only first, correct timed responses; legacy counts stay intact', (t) => {
   mockStorage(t);
   const legacy = {
@@ -333,13 +389,27 @@ test('private sync retries a partially written historical record and retains rec
   rejectDay = false;
   for (let i = 2; i <= 45; i++)
     ledger.submit(problem('r' + i), true, null, { elapsedMs: 1000, feedback: 'Reviewed' });
+  const resetId = crypto.randomUUID();
+  ledger.submit(
+    problem('after-reset', 3),
+    false,
+    { grade: 3, passed: true },
+    { mode: 'quiz', resetId },
+  );
   await ledger.pending;
   assert.equal(remote.size, 2);
+  // A stale tab with a same-timestamp revision published before it knew the
+  // new reset field. The device with the pass must repair the remote copy.
+  const synced = [...remote].find(([, record]) => record.ids);
+  delete synced[1].resetPasses;
+  await ledger.sync();
+  assert.deepEqual(remote.get(synced[0]).resetPasses, { [resetId]: 3 });
   write('record:tester', {});
   const other = new Progress({ id: 'tester' });
   await other.sync(() => {});
   const summary = other.summary();
-  assert.equal(summary.reviewed, 45);
+  assert.equal(summary.reviewed, 46);
+  assert.deepEqual(summary.resetPasses, { [resetId]: 3 });
   assert.equal(summary.recent.length, 40);
   assert.equal(timingTrends(summary).totals.meanMs, 1000);
 });

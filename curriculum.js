@@ -16,6 +16,10 @@ export const levels = Object.freeze(
   )
 );
 export const MAX_LEVEL = levels.length;
+const isLevel = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_LEVEL;
+export const isPracticeResetId = (id) =>
+  typeof id === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
 const int = (low, high) => low + Math.floor(Math.random() * (high - low + 1));
 const pick = (values) => values[int(0, values.length - 1)];
 const gradeNumber = (value) => Math.min(MAX_LEVEL, Math.max(1, Math.floor(Number(value)) || 1));
@@ -25,16 +29,35 @@ export const levelLabel = (value) => levels[gradeNumber(value) - 1].label;
 // was only awarded after a pass in those versions.
 export function normalizePlacement(placement) {
   const grade = typeof placement === 'number' ? placement : placement?.grade;
-  if (!Number.isInteger(grade) || grade < 1 || grade > MAX_LEVEL) return null;
+  if (!isLevel(grade)) return null;
   const passed = placement?.passed;
   if (passed !== undefined && typeof passed !== 'boolean') return null;
   if (passed === true || (passed === undefined && grade > 1)) return { grade, passed: true };
   return { grade: 1, passed: false };
 }
 
-export function practiceCeiling(placement, assignment = null) {
+// Independent quiz passes from multiple tabs or devices can only raise the
+// best demonstrated grade for the same instructor reset.
+export function mergeResetPasses(target, source) {
+  let changed = false;
+  for (const [id, grade] of Object.entries(source ?? {})) {
+    if (isPracticeResetId(id) && isLevel(grade) && (!isLevel(target[id]) || grade > target[id])) {
+      target[id] = grade;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+export function practiceCeiling(placement, assignment = null, resetPasses = {}) {
   const assigned = assignment?.level;
-  if (Number.isInteger(assigned) && assigned >= 1 && assigned <= MAX_LEVEL) return assigned;
+  if (isLevel(assigned)) return assigned;
+  if (assigned === null && isLevel(assignment.baselineLevel)) {
+    const passed = isPracticeResetId(assignment.resetId) ? resetPasses?.[assignment.resetId] : null;
+    return isLevel(passed)
+      ? Math.max(assignment.baselineLevel, Math.min(MAX_LEVEL, passed + 1))
+      : assignment.baselineLevel;
+  }
   const result = normalizePlacement(placement);
   return result?.passed ? Math.min(MAX_LEVEL, result.grade + 1) : 1;
 }

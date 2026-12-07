@@ -32,8 +32,13 @@ function dateText(time) {
     time
   );
 }
-export function rosterPlacement(placement, assignment = null, highestPlacement = placement) {
-  const available = levelLabel(practiceCeiling(highestPlacement, assignment));
+export function rosterPlacement(
+  placement,
+  assignment = null,
+  highestPlacement = placement,
+  resetPasses
+) {
+  const available = levelLabel(practiceCeiling(highestPlacement, assignment, resetPasses));
   const result = normalizePlacement(placement);
   if (!result) return { available, assessment: 'No placement yet.' };
   const level = levelLabel(result.grade);
@@ -51,11 +56,11 @@ function levelEditorHtml(setting) {
     '<option value="">Use quiz placement</option>' +
     levels.map(({ id, label }) => `<option value="${id}">${esc(label)}</option>`).join('') +
     '</select><button id="save-practice-level" class="primary">Save level</button></div>' +
-    '<small id="roster-level-help">Students can practice the assigned level and every level below it. Choose Use quiz placement to resume from saved quiz results.</small>' +
+    '<small id="roster-level-help">Choose Use quiz placement to keep the last assigned level and let the student unlock higher levels with new quizzes.</small>' +
     '<p id="roster-level-status" role="status"></p></form>'
   );
 }
-function connectLevelEditor(studentId, placement, setting, active, onSaved) {
+function connectLevelEditor(studentId, summary, setting, active, onSaved) {
   const select = $('roster-practice-level');
   const save = $('save-practice-level');
   const status = $('roster-level-status');
@@ -64,7 +69,13 @@ function connectLevelEditor(studentId, placement, setting, active, onSaved) {
   }
   function display(saved = false) {
     select.value = String(setting.level ?? '');
-    const available = rosterPlacement(placement, setting).available;
+    const available = levelLabel(
+      practiceCeiling(
+        summary?.highestPlacement ?? summary?.placement,
+        setting,
+        summary?.resetPasses
+      )
+    );
     const source = setting.level === null ? 'Quiz placement' : 'Instructor assigned';
     const pending = setting.delivery !== 'ready';
     const availableStat = $('roster-available');
@@ -414,7 +425,7 @@ export function createRosterController({
       if (!currentView(view, token, id)) return;
       const s = data.summary;
       const highestPlacement = s?.highestPlacement ?? s?.placement;
-      const placement = s && rosterPlacement(s.placement, setting, highestPlacement);
+      const placement = s && rosterPlacement(s.placement, setting, highestPlacement, s.resetPasses);
       const body =
         '<div class="roster-toolbar"><button id="roster-back" class="outline-btn">All students</button>' +
         '<button id="roster-reload" class="outline-btn">Refresh progress</button>' +
@@ -486,7 +497,7 @@ export function createRosterController({
       if (canSetLevel && setting)
         connectLevelEditor(
           studentId,
-          highestPlacement,
+          s,
           setting,
           () => currentView(view, token, id),
           () => {

@@ -144,6 +144,24 @@ test('an instructor assignment sets the exact ceiling until quiz-based access is
   }
 });
 
+test('releasing an assignment starts progression at that level and counts only matching quizzes', () => {
+  const oldPlacement = { grade: 11, passed: true };
+  const first = crypto.randomUUID();
+  const second = crypto.randomUUID();
+  const released = { level: null, baselineLevel: 3, resetId: second };
+  assert.equal(practiceCeiling(oldPlacement, released), 3);
+  assert.equal(practiceCeiling(oldPlacement, released, { [first]: 11 }), 3);
+  assert.equal(practiceCeiling(oldPlacement, released, { [second]: 1 }), 3);
+  assert.equal(practiceCeiling(oldPlacement, released, { [second]: 3 }), 4);
+  assert.equal(practiceCeiling(null, released, { [second]: 8 }), 9);
+  assert.equal(practiceCeiling(null, released, { [second]: MAX_LEVEL }), MAX_LEVEL);
+  assert.equal(practiceCeiling(oldPlacement, { ...released, baselineLevel: 14 }), 14);
+  for (const grade of ['8', 0, MAX_LEVEL + 1, { grade: 8 }])
+    assert.equal(practiceCeiling(oldPlacement, released, { [second]: grade }), 3);
+  assert.equal(practiceCeiling(oldPlacement, { ...released, level: 5 }, { [second]: 10 }), 5);
+  assert.equal(practiceCeiling(oldPlacement, { level: null }, { [second]: 2 }), 12);
+});
+
 test('a correct answer advances to a different domain and two domains increase the grade', () => {
   const start = newQuiz(3),
     first = answer(start, true),

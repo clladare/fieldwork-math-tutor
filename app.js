@@ -4,6 +4,7 @@ import {
   newQuiz,
   advanceQuiz,
   gradeSkills,
+  isPracticeResetId,
   practiceCeiling,
   quizPlacement,
   MAX_LEVEL,
@@ -52,17 +53,36 @@ let historyWrites = Promise.resolve();
 let historyReady = Promise.resolve();
 let practiceAssignment = null;
 let practiceSettingKnown = false;
+let needsInstructorSync = false;
 let settingRequest = null;
 function maxGrade(summary = ledger.summary()) {
   if (!practiceSettingKnown) return 1;
-  return practiceCeiling(summary.highestPlacement ?? summary.placement, practiceAssignment);
+  return practiceCeiling(
+    summary.highestPlacement ?? summary.placement,
+    practiceAssignment,
+    summary.resetPasses
+  );
 }
 function describePracticeAccess() {
   const next = maxGrade();
+  if (needsInstructorSync)
+    return 'Ask your instructor to reopen your student record to sync the level they assigned.';
   if (!practiceSettingKnown)
     return 'Grade 1 is available while your account reconnects to check your practice level.';
   if (practiceAssignment?.level)
     return 'Your instructor set your highest practice level to ' + levelLabel(next) + '.';
+  if (practiceAssignment?.resetId) {
+    if (next === MAX_LEVEL) return 'All levels through Calculus BC are open for practice.';
+    return (
+      'You can practice through ' +
+      levelLabel(next) +
+      '. Pass ' +
+      levelLabel(next) +
+      ' in a new placement quiz to unlock ' +
+      levelLabel(next + 1) +
+      '.'
+    );
+  }
   if (next === 1) return 'Grade 1 is open. Pass Grade 1 in a placement quiz to unlock Grade 2.';
   const sum = ledger.summary();
   return (
@@ -128,8 +148,12 @@ const roster = createRosterController({
     if (change === 'stopped' || change === 'joined') {
       practiceAssignment = null;
       practiceSettingKnown = change === 'stopped';
+      needsInstructorSync = false;
       settingRequest = null;
-      write('practice-assignment:' + user.id, practiceSettingKnown ? { level: null } : null);
+      write(
+        'practice-assignment:' + user.id,
+        practiceSettingKnown ? { version: 2, level: null } : null
+      );
       reconcilePracticeAccess();
       if (change === 'stopped') return;
     }
@@ -428,9 +452,11 @@ function metrics() {
   $('count-correct').textContent = sum.correct;
   $('level-caption').textContent = q
     ? 'Quiz · ' + q.count + ' reviewed · ' + q.misses + ' of 5 misses'
-    : 'Practice through ' +
-      levelLabel(openLevel) +
-      (practiceAssignment?.level ? ' · Instructor assigned' : '');
+    : needsInstructorSync
+      ? describePracticeAccess()
+      : 'Practice through ' +
+        levelLabel(openLevel) +
+        (practiceAssignment?.level ? ' · Instructor assigned' : '');
   $('level-dots').innerHTML = Array.from(
     { length: MAX_LEVEL },
     (_, i) => '<b class="' + (i < openLevel ? 'filled' : '') + '"></b>'
@@ -654,6 +680,10 @@ function submitFeedback(result) {
       {
         elapsedMs: current.historyElapsedMs,
         mode: current.mode,
+        resetId:
+          current.quiz?.done && current.quiz.resetId === practiceAssignment?.resetId
+            ? current.quiz.resetId
+            : undefined,
         feedback,
         nextStep,
       }
@@ -765,6 +795,8 @@ function startQuizDialog() {
     return;
   }
   if (current.quiz) {
+    const earlierQuiz =
+      practiceAssignment?.resetId && current.quiz.resetId !== practiceAssignment.resetId;
     showDialog(
       'Placement quiz',
       'Quiz in progress',
@@ -772,26 +804,52 @@ function startQuizDialog() {
         current.quiz.count +
         ' questions with ' +
         current.quiz.misses +
-        ' misses. After a miss, you’ll try a related question. The quiz ends after five misses or at the top of the grade range.</p><div class="dialog-actions"><button class="primary" id="continue-quiz">Continue quiz</button></div>'
+        ' misses. After a miss, you’ll try a related question. The quiz ends after five misses or at the top of the grade range.</p>' +
+        (earlierQuiz
+          ? '<p>Your instructor reset your level after you started this quiz. Start a new quiz to advance from ' +
+            esc(levelLabel(maxGrade())) +
+            '.</p>'
+          : '') +
+        '<div class="dialog-actions"><button class="primary" id="continue-quiz">Continue quiz</button>' +
+        (earlierQuiz
+          ? '<button class="outline-btn" id="restart-placement">Start a new quiz</button>'
+          : '') +
+        '</div>'
     );
     $('continue-quiz').onclick = () => $('dialog').close();
+    if (earlierQuiz) $('restart-placement').onclick = () => showQuizSetup();
     return;
   }
+  showQuizSetup();
+}
+function showQuizSetup() {
+  const restarting = Boolean(current.quiz);
+  const limit = practiceAssignment?.resetId ? maxGrade() : MAX_LEVEL;
+  const selected = practiceAssignment?.resetId ? limit : current.grade;
   showDialog(
     'Placement quiz',
     'Find your practice level',
     '<p>Choose a familiar level for the first quiz question. Pass a level across different skills to unlock the next one for practice. A missed answer leads to a closer look at that skill.</p><p>The quiz ends after five misses, 56 questions, or a Calculus BC pass.</p>' +
+      (needsInstructorSync ? '<p>' + esc(describePracticeAccess()) + '</p>' : '') +
       (practiceAssignment?.level
         ? '<p>' +
           esc(describePracticeAccess()) +
           ' This assignment stays in effect after the quiz.</p>'
         : '') +
       '<label class="dialog-field" for="quiz-start-grade">First quiz level <select id="quiz-start-grade">' +
-      gradeOptions(MAX_LEVEL, current.grade) +
-      '</select></label><small>Your current practice problem will be replaced.</small><div class="dialog-actions"><button class="primary" id="start-quiz">Start quiz</button><button class="outline-btn" id="cancel-quiz">Keep practicing</button></div>'
+      gradeOptions(limit, selected) +
+      '</select></label><small>' +
+      (restarting
+        ? 'Starting a new quiz saves your previous answers in History and ends this quiz.'
+        : 'Your current practice problem will be replaced.') +
+      '</small><div class="dialog-actions"><button class="primary" id="start-quiz">Start quiz</button><button class="outline-btn" id="cancel-quiz">' +
+      (restarting ? 'Keep current quiz' : 'Keep practicing') +
+      '</button></div>'
   );
   $('start-quiz').onclick = () => {
-    const q = newQuiz(Number($('quiz-start-grade').value));
+    const ceiling = practiceAssignment?.resetId ? maxGrade() : MAX_LEVEL;
+    const q = newQuiz(bound($('quiz-start-grade').value, ceiling));
+    if (practiceAssignment?.resetId) q.resetId = practiceAssignment.resetId;
     const d = newDesk(q.grade, q);
     d.answerMode = current.answerMode;
     $('dialog').close();
@@ -818,6 +876,9 @@ function placementResult() {
           ? 'This quiz recorded a pass at ' + levelLabel(assessed.grade) + '. '
           : 'This quiz did not record a level pass. '
       ) +
+      (practiceAssignment?.resetId && q.resetId !== practiceAssignment.resetId
+        ? 'This quiz began before your level was reset. '
+        : '') +
       esc(describePracticeAccess()) +
       '</p><div class="dialog-actions"><button class="primary" id="practice-result">Practice ' +
       esc(levelLabel(next)) +
@@ -880,6 +941,24 @@ function reconcilePracticeAccess() {
   } else render();
   if ($('dialog').open && $('close-progress')) progressDialog();
   if ($('dialog').open && $('practice-result')) placementResult();
+  if ($('dialog').open && $('quiz-start-grade')) showQuizSetup();
+  else if ($('dialog').open && $('continue-quiz')) startQuizDialog();
+}
+function readPracticeAssignment(setting) {
+  if (setting?.level === null) {
+    if (setting.resetId === undefined && setting.baselineLevel === undefined)
+      return { level: null };
+    if (
+      isPracticeResetId(setting.resetId) &&
+      Number.isInteger(setting.baselineLevel) &&
+      setting.baselineLevel >= 1 &&
+      setting.baselineLevel <= MAX_LEVEL
+    )
+      return { level: null, baselineLevel: setting.baselineLevel, resetId: setting.resetId };
+  }
+  if (Number.isInteger(setting?.level) && setting.level >= 1 && setting.level <= MAX_LEVEL)
+    return { level: setting.level };
+  return null;
 }
 function refreshPracticeSetting(force = false) {
   if (!user) return Promise.resolve();
@@ -889,16 +968,34 @@ function refreshPracticeSetting(force = false) {
     .then(
       (setting) => {
         if (user !== profile || settingRequest !== request) return;
-        const level = setting?.level;
-        const next = Number.isInteger(level) && level >= 1 && level <= MAX_LEVEL ? { level } : null;
-        const changed = !practiceSettingKnown || practiceAssignment?.level !== next?.level;
+        const next = readPracticeAssignment(setting ?? { level: null });
+        if (!next) return;
+        const changed =
+          !practiceSettingKnown ||
+          practiceAssignment?.level !== next.level ||
+          practiceAssignment?.resetId !== next.resetId ||
+          practiceAssignment?.baselineLevel !== next.baselineLevel;
         practiceAssignment = next;
         practiceSettingKnown = true;
-        write('practice-assignment:' + profile.id, next ?? { level: null });
+        needsInstructorSync = false;
+        write('practice-assignment:' + profile.id, { version: 2, ...next });
         if (changed) reconcilePracticeAccess();
       },
-      () => {
-        // Keep this account's last confirmed setting during a connection failure.
+      (error) => {
+        // Ordinary connection failures keep the last confirmed setting. An unpaired
+        // historical release needs the instructor's copy of the original assignment.
+        if (
+          user !== profile ||
+          settingRequest !== request ||
+          error?.code !== 'practice_baseline_unavailable' ||
+          needsInstructorSync
+        )
+          return;
+        practiceAssignment = null;
+        practiceSettingKnown = false;
+        needsInstructorSync = true;
+        write('practice-assignment:' + profile.id, null);
+        reconcilePracticeAccess();
       }
     )
     .finally(() => {
@@ -921,12 +1018,14 @@ function useProfile(profile) {
   current = null;
   requestNumber++;
   settingRequest = null;
-  practiceAssignment = profile ? read('practice-assignment:' + profile.id, null) : null;
-  practiceSettingKnown =
-    practiceAssignment?.level === null ||
-    (Number.isInteger(practiceAssignment?.level) &&
-      practiceAssignment.level >= 1 &&
-      practiceAssignment.level <= MAX_LEVEL);
+  needsInstructorSync = false;
+  const cachedSetting = profile ? read('practice-assignment:' + profile.id, null) : null;
+  // An old cached null did not distinguish an instructor release from first-time placement.
+  practiceAssignment =
+    cachedSetting?.version === 2 || cachedSetting?.level
+      ? readPracticeAssignment(cachedSetting)
+      : null;
+  practiceSettingKnown = Boolean(practiceAssignment);
   user = profile;
   ledger = new Progress(profile);
   preferences = profile

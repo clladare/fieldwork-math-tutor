@@ -1,5 +1,5 @@
 import { saveProgress, loadProgress } from './tutor.js';
-import { normalizePlacement } from './curriculum.js';
+import { isPracticeResetId, mergeResetPasses, normalizePlacement } from './curriculum.js';
 const prefix = 'fieldwork:math:v1:';
 export function read(key, fallback, session = false) {
   try {
@@ -68,6 +68,7 @@ const empty = () => ({
   skills: {},
   placement: null,
   highestPlacement: null,
+  resetPasses: {},
   last: null,
   updated: 0,
   ids: [],
@@ -128,12 +129,15 @@ export class Progress {
       const older = incomingWins ? current : record;
       const newestPass = highestPass(newer.highestPlacement, newer.placement);
       const highest = highestPass(newestPass, older.highestPlacement, older.placement);
-      // An older tab may have saved a newer assessment without the highest pass.
+      const resetPasses = { ...newer.resetPasses };
+      const recoveredPasses = mergeResetPasses(resetPasses, older.resetPasses);
+      // An older tab may have saved a newer assessment without the earlier passes.
       // Only this device can publish a repaired revision of its own record.
-      if (highest !== newestPass) {
+      if (highest !== newestPass || recoveredPasses) {
         this.records[id] = {
           ...newer,
           highestPlacement: highest,
+          resetPasses,
           updated: id === device ? Math.max(Date.now(), (newer.updated || 0) + 1) : newer.updated,
         };
         return;
@@ -147,16 +151,21 @@ export class Progress {
       const remote = new Map();
       for (const { deviceId, record } of await loadProgress()) {
         this.merge(deviceId, record);
-        remote.set(deviceId, record.updated);
+        remote.set(deviceId, record);
       }
       if (!this.active) return;
       this.store();
       // This also retries a prior offline save on the next sign-in or reload.
-      const missing = Object.keys(this.records).filter(
-        (id) =>
-          (id === device || id.startsWith(device + '_d_')) &&
-          (!remote.has(id) || this.records[id].updated > remote.get(id))
-      );
+      const missing = Object.keys(this.records).filter((id) => {
+        if (id !== device && !id.startsWith(device + '_d_')) return false;
+        const synced = remote.get(id);
+        if (!synced || this.records[id].updated > synced.updated) return true;
+        // Two tabs can save at the same millisecond. Repair missing passes even
+        // when the older client's revision ties the local revision.
+        return (
+          id === device && mergeResetPasses({ ...synced.resetPasses }, this.records[id].resetPasses)
+        );
+      });
       if (missing.length) await this.upload(missing);
       else this.syncState = 'Synced to your account';
     } catch {
@@ -211,6 +220,7 @@ export class Progress {
     for (const record of Object.values(this.records).filter(safeRecord)) {
       out.reviewed += record.reviewed;
       out.correct += record.correct;
+      mergeResetPasses(out.resetPasses, record.resetPasses);
       out.highestPlacement = highestPass(
         out.highestPlacement,
         record.highestPlacement,
@@ -351,6 +361,14 @@ export class Progress {
       const assessment = { ...result, at: t };
       record.highestPlacement = highestPass(record.highestPlacement, record.placement, assessment);
       record.placement = assessment;
+      if (
+        details.mode === 'quiz' &&
+        placement?.passed === true &&
+        isPracticeResetId(details.resetId)
+      ) {
+        record.resetPasses = { ...record.resetPasses };
+        mergeResetPasses(record.resetPasses, { [details.resetId]: assessment.grade });
+      }
     }
     record.last = { skill: label, correct, at: t };
     record.ids = [...record.ids.slice(-63), problem.id];

@@ -45,6 +45,8 @@ const {
 hooks.deregister();
 const { rosterPlacement } = await import('../roster-view.js');
 const { publishStudentHistory, instructorHistorySource } = await import('../roster-history.js');
+const { sealPracticeLevel } = await import('../practice-channel.js');
+const { isPracticeResetId } = await import('../curriculum.js');
 
 const fixture = {
   reviewed: 2,
@@ -561,7 +563,7 @@ test('instructor can assign, lower and release a highest level across accounts a
   await assert.rejects(() => setInstructorPracticeSetting(student.id, 9), /declined/);
   assert.deepEqual(await instructorPracticeSetting(student.id), { level: null, delivery: 'ready' });
   f.allow(true);
-  for (const level of [9, 1, 14, null]) {
+  for (const level of [9, 1, 14]) {
     f.login(instructor);
     assert.deepEqual(await setInstructorPracticeSetting(student.id, level), {
       level,
@@ -570,6 +572,14 @@ test('instructor can assign, lower and release a highest level across accounts a
     f.login(learner);
     assert.deepEqual(await studentPracticeSetting(learner), { level });
   }
+  f.login(instructor);
+  const released = await setInstructorPracticeSetting(student.id, null);
+  assert.ok(isPracticeResetId(released.resetId));
+  const policy = { level: null, baselineLevel: 14, resetId: released.resetId };
+  assert.deepEqual(released, { ...policy, delivery: 'ready' });
+  assert.deepEqual(await setInstructorPracticeSetting(student.id, null), released);
+  f.login(learner);
+  assert.deepEqual(await studentPracticeSetting(learner), policy);
   assert.equal(f.grants.size, 2);
   const grant = [...f.grants.values()].find((g) => g.handle !== enrollment.handle);
   assert.equal(grant.access, 'read');
@@ -682,16 +692,131 @@ test('a copied label cannot supersede the connected instructor and offline looku
 
 test('permission to set the instructor’s own level is private to the verified owner', async (t) => {
   const f = setup(t);
-  assert.deepEqual(await setInstructorPracticeSetting('self', 9), { level: 9, delivery: 'ready' });
-  assert.deepEqual(await studentPracticeSetting(instructor), { level: 9 });
   assert.deepEqual(await setInstructorPracticeSetting('self', null), {
     level: null,
     delivery: 'ready',
   });
+  assert.deepEqual(await setInstructorPracticeSetting('self', 9), { level: 9, delivery: 'ready' });
+  assert.deepEqual(await studentPracticeSetting(instructor), { level: 9 });
+  const { resetId } = await setInstructorPracticeSetting('self', null);
+  assert.ok(isPracticeResetId(resetId));
+  const policy = { level: null, baselineLevel: 9, resetId };
+  assert.deepEqual(await studentPracticeSetting(instructor), policy);
+  assert.deepEqual(await setInstructorPracticeSetting('self', null), {
+    ...policy,
+    delivery: 'ready',
+  });
+  await setInstructorPracticeSetting('self', 9);
+  const next = await setInstructorPracticeSetting('self', null);
+  assert.equal(next.baselineLevel, 9);
+  assert.notEqual(next.resetId, resetId);
   assert.equal(f.grants.size, 0);
   f.login(learner);
   await assert.rejects(() => instructorPracticeSetting('self'), /instructor account/);
   await assert.rejects(() => setInstructorPracticeSetting('self', 9), /instructor account/);
+});
+
+test('release before enrollment sends the last assigned level and the original reset ID', async (t) => {
+  const f = setup(t);
+  const { id } = await addStudent('New learner');
+  await setInstructorPracticeSetting(id, 9);
+  await setInstructorPracticeSetting(id, 3);
+  const release = await setInstructorPracticeSetting(id, null);
+  assert.ok(isPracticeResetId(release.resetId));
+  const policy = { level: null, baselineLevel: 3, resetId: release.resetId };
+  assert.deepEqual(release, { ...policy, delivery: 'awaiting-student' });
+  f.login(learner);
+  await enroll(learner, id, instructor);
+  f.login(instructor);
+  assert.deepEqual(await instructorPracticeSetting(id), { ...policy, delivery: 'ready' });
+  f.login(learner);
+  assert.deepEqual(await studentPracticeSetting(learner), policy);
+});
+
+test('legacy release is reconstructed from authenticated assignments and repairs a missing delivery', async (t) => {
+  const f = setup(t);
+  const { id } = await addStudent('Returning learner');
+  f.login(learner);
+  await enroll(learner, id, instructor);
+  const pair = await f.kv.get('fieldwork-report:' + id + ':practice-pair');
+  f.login(instructor);
+  await setInstructorPracticeSetting(id, 5);
+  const grant = [...f.grants.values()].find((g) => g.from === instructor);
+  await setInstructorPracticeSetting(id, null);
+  const prefix = 'fieldwork-instructor-v1:practice:' + id + ':';
+  const { key } = (await f.kv.list(prefix + 'change:*', true)).find(
+    (row) => row.value.level === null
+  );
+  const stamp = key.slice((prefix + 'change:').length);
+  const policy = { level: null, resetId: stamp.slice(15), baselineLevel: 5 };
+  const oldRelease = { stamp, level: null };
+  // Simulate the production schema before releases carried a baseline.
+  await f.kv.set(key, { level: null }, { disableSharing: true });
+  await f.kv.set(
+    prefix + 'sent:' + stamp,
+    { channel: pair.channel, handle: grant.handle },
+    { disableSharing: true }
+  );
+  await f.kv.set(grant.prefix + 'setting:' + stamp, await sealPracticeLevel(pair, oldRelease));
+  f.login(learner);
+  assert.deepEqual(await studentPracticeSetting(learner), policy);
+
+  f.login(instructor);
+  const older = (await f.kv.list(grant.prefix + 'setting:*')).find((key) => !key.endsWith(stamp));
+  await f.kv.del(older);
+  f.login(learner);
+  await assert.rejects(() => studentPracticeSetting(learner), {
+    code: 'practice_baseline_unavailable',
+  });
+  f.login(instructor);
+  assert.deepEqual(await instructorPracticeSetting(id), { ...policy, delivery: 'ready' });
+  f.login(learner);
+  assert.deepEqual(await studentPracticeSetting(learner), policy);
+});
+
+test('concurrent releases of an old instructor self assignment share one quiz baseline', async (t) => {
+  const f = setup(t);
+  await f.kv.set(
+    'fieldwork-instructor-v1:practice:self:setting',
+    { level: 8 },
+    { disableSharing: true }
+  );
+  assert.deepEqual(await studentPracticeSetting(instructor), { level: 8 });
+  const [release, repeat] = await Promise.all([
+    setInstructorPracticeSetting('self', null),
+    setInstructorPracticeSetting('self', null),
+  ]);
+  assert.equal(release.baselineLevel, 8);
+  assert.ok(isPracticeResetId(release.resetId));
+  assert.equal(repeat.resetId, release.resetId);
+  const rows = await f.kv.list('fieldwork-instructor-v1:practice:self:change:*', true);
+  assert.deepEqual([...new Set(rows.map((row) => row.value.resetId))], [release.resetId]);
+});
+
+test('instructor receives valid reset-specific passes across different student devices', async (t) => {
+  const f = setup(t);
+  const { id } = await addStudent('Two devices');
+  const resetId = crypto.randomUUID(),
+    otherReset = crypto.randomUUID();
+  f.login(learner);
+  await enroll(learner, id, instructor);
+  await publishProjection(learner, {
+    ...fixture,
+    resetPasses: { [resetId]: 4, [otherReset]: 15, invalid: 5 },
+  });
+  const snapshotPrefix = 'fieldwork-report:' + id + ':snapshot:';
+  const prior = (await f.kv.list(snapshotPrefix + '*', true))[0].value;
+  assert.deepEqual(prior.summary.resetPasses, { [resetId]: 4 });
+  await f.kv.set(snapshotPrefix + 'other', {
+    ...prior,
+    summary: { reviewed: 5, resetPasses: { [otherReset]: 3 } },
+  });
+  await publishProjection(learner, { ...fixture, reviewed: 1, resetPasses: { [resetId]: 6 } });
+  await publishProjection(learner, fixture);
+  f.login(instructor);
+  const summary = (await studentSnapshot(id)).summary;
+  assert.equal(summary.reviewed, 5);
+  assert.deepEqual(summary.resetPasses, { [resetId]: 6, [otherReset]: 3 });
 });
 
 test('reusing an enrolled invitation does not transfer the assigned level to a second account', async (t) => {
