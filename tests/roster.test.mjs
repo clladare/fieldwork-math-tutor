@@ -28,6 +28,7 @@ const {
   addStudent,
   listStudents,
   enroll,
+  enableHistorySharing,
   enrollmentFor,
   publishProjection,
   studentSnapshot,
@@ -41,6 +42,7 @@ const {
 } = await import('../roster.js');
 hooks.deregister();
 const { rosterPlacement } = await import('../roster-view.js');
+const { publishStudentHistory, instructorHistorySource } = await import('../roster-history.js');
 
 const fixture = {
   reviewed: 2,
@@ -108,20 +110,24 @@ function setup(t) {
     },
     del: async (key) => own().delete(key),
     list: async (arg, values) => {
-      const sharedList = typeof arg === 'object',
-        pattern = (sharedList ? arg.pattern : arg).replace(/\*$/, '');
-      const g = sharedList ? shared(arg.optConfig.handle) : null;
+      const options = typeof arg === 'object' ? arg : { pattern: arg, returnValues: values };
+      const pattern = options.pattern.replace(/\*$/, '');
+      const g = options.optConfig?.handle ? shared(options.optConfig.handle) : null;
       const items = g ? stores.get(g.from) : own();
-      assert.ok(g ? arg.returnValues : values);
-      return [...items]
+      const found = [...items]
         .filter(
           ([k, row]) =>
             k.startsWith((g?.prefix ?? '') + pattern) && !(g && row.options.disableSharing)
         )
-        .map(([k, row]) => ({
-          key: g ? k.slice(g.prefix.length) : k,
-          value: structuredClone(row.value),
-        }));
+        .map(([k, row]) => {
+          const key = g ? k.slice(g.prefix.length) : k;
+          return options.returnValues ? { key, value: structuredClone(row.value) } : key;
+        });
+      if (!options.limit) return found;
+      // Force multiple pages in fixtures without hundreds of worksheets.
+      const start = Number(options.cursor || 0),
+        end = start + 2;
+      return { items: found.slice(start, end), cursor: end < found.length ? String(end) : null };
     },
     share: async (input) => {
       const old = [...grants.values()].find(
@@ -304,6 +310,185 @@ test('a lost grant response can be revoked from a pending enrollment', async (t)
   await stopSharing(learner);
   assert.equal(f.grants.size, 0);
   assert.equal(await enrollmentFor(learner), null);
+});
+
+test('student authorizes full worksheets separately from old summary grants; only pinned instructor can reopen them', async (t) => {
+  const f = setup(t),
+    student = await addStudent('Practice learner');
+  const now = Date.now();
+  const entry = {
+    id: 'problem-91',
+    at: now,
+    grade: 9,
+    correct: false,
+    mode: 'quiz',
+    subject: 'math',
+    skill: 'linear-models',
+    skillLabel: 'Linear models',
+    hasWorksheet: true,
+    prompt: 'Solve the equation.',
+    feedback: 'Try an inverse operation.',
+    sheet: {
+      mode: 'quiz',
+      typed: '8',
+      answerMode: 'type',
+      problem: { id: 'problem-91', grade: 9, prompt: 'Solve the equation.', steps: ['Divide.'] },
+      review: {
+        correct: false,
+        answerRead: '8',
+        feedback: 'Try an inverse operation.',
+        annotations: [],
+      },
+      work: [{ color: '#345', points: [{ x: 1, y: 2 }] }],
+      discussions: {
+        feedback: {
+          label: 'Tutor feedback',
+          detail: 'Try an inverse operation.',
+          turns: [{ question: 'Why divide?', reply: 'It undoes the multiplication.' }],
+        },
+      },
+    },
+  };
+  const legacy = Array.from({ length: 5 }, (_, i) => ({
+    ...fixture.recent[0],
+    id: 'older-' + i,
+    hasWorksheet: false,
+    revision: 'summary',
+  }));
+  const store = {
+    list: async () => [entry, ...legacy],
+    get: async (id) => (id === entry.id ? entry : null),
+  };
+  f.login(learner);
+  await enroll(learner, student.id, instructor);
+  assert.equal(await publishStudentHistory(learner, store), false);
+  assert.equal(
+    f.writes.some((w) => w.key.includes(':history:attempt:')),
+    false
+  );
+  await assert.rejects(() => instructorHistorySource(student.id).list(), /instructor account/);
+  await enableHistorySharing(learner);
+  assert.equal(await publishStudentHistory(learner, store), true);
+  const savedPages = f.writes.filter((w) => w.key.includes(':history:page:')).length;
+  assert.equal(savedPages, 1);
+  entry.sheet.discussions.feedback.turns.push({
+    question: 'What about both sides?',
+    reply: 'Keep them equal.',
+  });
+  assert.equal(await publishStudentHistory(learner, store, entry.id), true);
+  assert.equal(f.writes.filter((w) => w.key.includes(':history:page:')).length, savedPages);
+
+  f.login(instructor);
+  const src = instructorHistorySource(student.id, [fixture.recent[0], legacy[0]]);
+  assert.equal(src.set, undefined);
+  assert.equal((await src.list()).length, 7);
+  const detail = await src.get(entry.id);
+  assert.equal(detail.mode, 'quiz');
+  assert.equal(detail.correct, false);
+  assert.deepEqual(detail.sheet.work, entry.sheet.work);
+  assert.equal(detail.sheet.typed, '8');
+  assert.equal(detail.sheet.discussions.feedback.turns.length, 2);
+  assert.equal(await src.get('older-3'), null);
+  const unbound = await addStudent('Waiting for invitation');
+  await assert.rejects(
+    () => instructorHistorySource(unbound.id).get(entry.id),
+    /has not connected/
+  );
+  await assert.rejects(() => instructorHistorySource(other).list(), /not in your roster/);
+  f.login(other);
+  await assert.rejects(() => src.get(entry.id), /instructor account/);
+  f.login(learner);
+  await stopSharing(learner);
+  assert.equal(await publishStudentHistory(learner, store, entry.id), false);
+  f.login(instructor);
+  await assert.rejects(() => src.get(entry.id), { code: 'kv_handle_not_found' });
+});
+
+test('new history enrollment opts in during acceptance and interrupted publishing resumes without duplicating the attempt', async (t) => {
+  const f = setup(t),
+    student = await addStudent('New enrollment');
+  f.login(learner);
+  const consent = await enroll(learner, student.id, instructor, { shareHistory: true });
+  assert.equal(consent.historyEnabled, true);
+  const row = { ...fixture.recent[0], id: 'summary-row', hasWorksheet: false, revision: 'summary' };
+  const store = { list: async () => [row], get: async () => null };
+  const set = f.kv.set;
+  let offline = true;
+  f.kv.set = (...args) => {
+    if (args[0].includes(':history:summary:') && offline) throw new Error('Offline');
+    return set(...args);
+  };
+  assert.equal(await publishStudentHistory(learner, store), false);
+  offline = false;
+  assert.equal(await publishStudentHistory(learner, store), true);
+  assert.equal(await publishStudentHistory(learner, store), true);
+  assert.equal(f.writes.filter((w) => w.key.includes(':history:summary:')).length, 1);
+  f.login(instructor);
+  assert.equal((await instructorHistorySource(student.id).list())[0].id, 'summary-row');
+});
+
+test('legacy step conversations mirror on single updates and catch-up only after the learner opts into history', async (t) => {
+  const f = setup(t);
+  const student = await addStudent('Original student');
+  f.login(learner);
+  await enroll(learner, student.id, instructor);
+  const row = {
+    ...fixture.recent[0],
+    hasWorksheet: false,
+    hasDiscussions: true,
+    revision: 'first',
+  };
+  const discussions = {
+    feedback: {
+      label: 'Tutor feedback',
+      detail: row.feedback,
+      turns: [
+        {
+          id: 'original',
+          question: 'Why count the groups?',
+          reply: 'Each group contains the same amount.',
+        },
+      ],
+    },
+  };
+  const store = {
+    get: async () => null,
+    getSummary: async (id) => (id === row.id ? row : null),
+    getDiscussions: async () => discussions,
+    list: async () => [row],
+  };
+  const reader = instructorHistorySource(student.id, [row]);
+  assert.equal(await publishStudentHistory(learner, store, row.id), false);
+  await publishProjection(learner, fixture);
+  f.login(instructor);
+  assert.equal((await reader.list())[0].hasWorksheet, false);
+  assert.deepEqual(Object.keys(await reader.getDiscussions(row.id)), []);
+  f.login(learner);
+  await enableHistorySharing(learner);
+  assert.equal(await publishStudentHistory(learner, store, row.id), true);
+  f.login(instructor);
+  assert.equal(
+    (await reader.getDiscussions(row.id)).feedback.turns[0].question,
+    'Why count the groups?'
+  );
+  const first = (await reader.list())[0];
+  assert.equal(first.hasDiscussions, true);
+  assert.equal(await reader.get(row.id), null);
+  f.login(learner);
+  discussions.feedback.turns.push({
+    id: 'followup',
+    question: 'What can I try?',
+    reply: 'Draw equal groups.',
+  });
+  row.revision = 'second';
+  assert.equal(await publishStudentHistory(learner, store), true);
+  f.login(instructor);
+  assert.notEqual((await reader.list())[0].revision, first.revision);
+  assert.equal((await reader.getDiscussions(row.id)).feedback.turns[1].reply, 'Draw equal groups.');
+  f.login(learner);
+  await stopSharing(learner);
+  f.login(instructor);
+  await assert.rejects(() => reader.getDiscussions(row.id), { code: 'kv_handle_not_found' });
 });
 
 test('instructor snapshots retain optional placement evidence and show the next available level', async (t) => {

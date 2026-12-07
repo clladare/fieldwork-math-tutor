@@ -22,7 +22,7 @@ export function markDiscussionTarget(mark, index) {
   };
 }
 
-function targets(sheet, lines) {
+function targets(sheet, lines, includeSavedThreads) {
   const items = [];
   const add = (key, label, text) => {
     const detail = clean(text, 1400);
@@ -43,7 +43,22 @@ function targets(sheet, lines) {
     if (detail && key === workKey(detail))
       items.push({ key, label: `My work · ${detail}`, detail });
   }
-  items.push({ key: 'work', label: 'My handwritten work', detail: '' });
+  if (sheet.summaryOnly) {
+    add('result', 'Recorded result', sheet.review.correct ? 'Correct' : 'Incorrect');
+  } else {
+    items.push({ key: 'work', label: 'My handwritten work', detail: '' });
+  }
+  if (includeSavedThreads) {
+    const known = new Set(items.map((item) => item.key));
+    for (const [key, stored] of Object.entries(sheet.discussions || {})) {
+      if (known.has(key) || !Array.isArray(stored?.turns) || !stored.turns.length) continue;
+      items.push({
+        key,
+        label: clean(stored.label, 180) || 'Earlier discussion',
+        detail: clean(stored.detail, 1400),
+      });
+    }
+  }
   return items;
 }
 
@@ -212,6 +227,8 @@ export function createDiscussion({
   persist,
   ask,
   transcribe,
+  canAsk = () => true,
+  includeSavedThreads = false,
 }) {
   let sheet = null,
     review = null,
@@ -222,6 +239,7 @@ export function createDiscussion({
   let version = 0,
     sending = false;
   const current = () => sheet && sheet === getSheet() && sheet.review === review;
+  const choicesForSheet = () => targets(sheet, getLineTargets(), includeSavedThreads);
   const voice = createVoiceCapture({
     transcribe(audio) {
       if (!current()) throw new Error('This question has closed.');
@@ -267,7 +285,14 @@ export function createDiscussion({
       reset();
       return;
     }
-    entry = control('button', 'open', 'Ask about a step');
+    const title = sheet.summaryOnly
+      ? canAsk()
+        ? 'Ask about this result'
+        : 'View result discussions'
+      : canAsk()
+        ? 'Ask about a step'
+        : 'View step discussions';
+    entry = control('button', 'open', title);
     entry.setAttribute('aria-expanded', 'false');
     entry.addEventListener('click', () => open());
     container.append(entry);
@@ -300,7 +325,7 @@ export function createDiscussion({
     ui.description.readOnly = sending || active;
   }
   function selected() {
-    const defaults = targets(sheet, getLineTargets());
+    const defaults = choicesForSheet();
     const item = defaults.find((item) => item.key === key) || defaults[0];
     if (item.key === 'work') {
       const detail = clean(ui?.description.value, 180);
@@ -319,7 +344,7 @@ export function createDiscussion({
     for (const turn of history) {
       const pair = el('li', 'discussion-turn');
       pair.append(
-        el('span', 'discussion-who', 'You'),
+        el('span', 'discussion-who', canAsk() ? 'You' : 'Student'),
         el('p', 'discussion-message', turn.question),
         el('span', 'discussion-who', 'Tutor'),
         el('p', 'discussion-message', turn.reply)
@@ -329,7 +354,7 @@ export function createDiscussion({
   }
   function options() {
     ui.picker.replaceChildren();
-    for (const item of targets(sheet, getLineTargets())) {
+    for (const item of choicesForSheet()) {
       const option = el('option', '', item.label);
       option.value = item.key;
       ui.picker.append(option);
@@ -352,11 +377,12 @@ export function createDiscussion({
         ? 'What would you like to ask about your handwriting?'
         : 'What would you like the tutor to explain?';
     renderHistory();
+    if (!canAsk() && ui.history.hidden) ui.status.textContent = 'No questions saved for this step.';
     setControls();
-    if (focus) ui.question.focus();
+    if (focus && canAsk()) ui.question.focus();
   }
   async function send() {
-    if (!ui || !current() || sending || voicePhase !== 'idle') return;
+    if (!ui || !current() || !canAsk() || sending || voicePhase !== 'idle') return;
     const question = ui.question.value.trim();
     if (!question || question.length > questionLimit) return;
     const active = ++version,
@@ -379,6 +405,7 @@ export function createDiscussion({
         problem: sheet.problem,
         review,
         mode: sheet.mode,
+        summaryOnly: sheet.summaryOnly === true,
         workImage,
         workEvidence,
         stepImage,
@@ -391,7 +418,10 @@ export function createDiscussion({
         [storeKey]: {
           label: target.label,
           detail: target.detail,
-          turns: [...history, { question, reply: reply.trim() }].slice(-savedTurns),
+          turns: [
+            ...history,
+            { id: crypto.randomUUID(), at: Date.now(), question, reply: reply.trim() },
+          ].slice(-savedTurns),
         },
       };
       persist();
@@ -422,7 +452,7 @@ export function createDiscussion({
   function open(requested) {
     refresh();
     if (!current()) return false;
-    const choices = targets(sheet, getLineTargets()),
+    const choices = choicesForSheet(),
       requestedKey = typeof requested === 'string' ? requested : requested?.key;
     const choice = choices.find(
       (item) =>
@@ -431,10 +461,17 @@ export function createDiscussion({
     );
     if (!ui) {
       const panel = el('section', 'discussion-panel');
-      panel.setAttribute('aria-label', 'Ask about a step');
+      const title = sheet.summaryOnly
+        ? canAsk()
+          ? 'Ask about this result'
+          : 'Result discussions'
+        : canAsk()
+          ? 'Ask about a step'
+          : 'Step discussions';
+      panel.setAttribute('aria-label', title);
       const header = el('div', 'discussion-header');
       const closeButton = control('button', 'close', 'Close');
-      header.append(el('h3', '', 'Ask about a step'), closeButton);
+      header.append(el('h3', '', title), closeButton);
       const targetLabel = el('label', 'discussion-field', 'Discuss');
       const picker = control('select', 'target');
       targetLabel.append(picker);
@@ -466,17 +503,11 @@ export function createDiscussion({
       actions.append(record, stop, cancel, submit);
       const status = control('p', 'status');
       status.setAttribute('role', 'status');
-      panel.append(
-        header,
-        targetLabel,
-        detail,
-        describe,
-        history,
-        questionLabel,
-        privacy,
-        actions,
-        status
-      );
+      panel.append(header, targetLabel, detail);
+      if (canAsk()) panel.append(describe);
+      panel.append(history);
+      if (canAsk()) panel.append(questionLabel, privacy, actions);
+      panel.append(status);
       ui = {
         picker,
         detail,
@@ -505,19 +536,19 @@ export function createDiscussion({
         }
       };
       record.onclick = () => {
-        if (current()) void voice.start();
+        if (current() && canAsk()) void voice.start();
       };
       stop.onclick = voice.stop;
       cancel.onclick = () => voice.cancel('Voice input cancelled.');
     } else if (!requestedKey || key === choice?.key) {
-      ui.question.focus();
+      (canAsk() ? ui.question : ui.picker).focus();
       return true;
     }
     select(choice?.key || choices[0].key);
     if (requestedKey && !choice)
       ui.status.textContent =
         'That step changed in the latest review. Choose a step from the list.';
-    ui.question.focus({ preventScroll: true });
+    (canAsk() ? ui.question : ui.picker).focus({ preventScroll: true });
     container.scrollIntoView({ block: 'nearest' });
     return true;
   }

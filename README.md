@@ -14,7 +14,13 @@ The math track covers 73 skills across 14 levels. Grades 1–8 lead into Algebra
 
 After a review, select a highlighted line or correction directly on the whiteboard to discuss that handwriting. In the expanded board, the conversation opens alongside the work. You can also choose **Ask about a step** under Tutor notes. In practice, the menu includes the worked solution steps. Type a question or record a short explanation. You can edit the voice transcript before sending it. The tutor can revisit the original handwriting and answer follow-up questions about that step. During placement it gives guidance without disclosing the solution.
 
-Conversations stay with the problem in the current browser tab. When you send a question, the tutor receives that step’s recent exchange and the submitted work. Voice transcription sends the recorded clip through Puter to OpenAI. The app does not save the audio or include these conversations in instructor reports.
+Conversations are saved with the reviewed problem. When you send a question, the tutor receives that step’s recent exchange and the submitted work. Voice transcription sends the recorded clip through Puter to OpenAI. The text of the conversation is retained, and the recording is discarded.
+
+## Problem history
+
+Open **History** to browse checked problems by subject, skill, level, practice or quiz, and correct or incorrect result. Select a problem to see the submitted work, answer, corrections and discussion. A past quiz opens for follow-up questions in practice mode. **Practice this problem** starts the same question with a clean board and a separate score. You can continue practicing that skill or use **Return to previous session** to go back to the practice or placement question you left.
+
+Earlier versions kept recent feedback and one board per tab. History recovers these records when available. For older summary-only entries, you can ask the tutor about the saved result or practice the recorded skill. A private worksheet file can be attached to its matching original result in the [worksheet viewer](./review.html).
 
 ## Timed practice
 
@@ -22,7 +28,7 @@ Choose a level and skill, then select **Timed practice**. Each new question star
 
 ## Instructor access
 
-The designated instructor sees **Instructor** after signing in. Create a named student and give the private invitation link to that learner. The student opens it, signs in with their own Puter account, and accepts read-only progress sharing. Open a student record for placement, recent reviews, and timed trends. **Generate notes** summarizes up to 20 recent first-scored reviews and recommends specific areas to practice. The instructor can also open **My account**.
+The designated instructor sees **Instructor** after signing in. Create a named student and give the private invitation link to that learner. The student opens it, signs in with their own Puter account, and accepts read-only sharing. Open a student record for placement, problem history, and timed trends. Students who joined with summary-only sharing can enable worksheet access from **Manage instructor sharing** in their account. **Generate notes** summarizes up to 20 recent first-scored reviews and recommends specific areas to practice. The instructor can also open **My account**.
 
 Puter enforces account-specific storage and the read-only grant to the instructor. The public app pins a fingerprint of the instructor’s verified identity. Each student can stop sharing from their account menu. Instructor notes are stored in the instructor’s private account. [Puter KV sharing](https://docs.puter.com/KV/share/)
 
@@ -30,7 +36,7 @@ Puter enforces account-specific storage and the read-only grant to the instructo
 
 GitHub Pages serves the static app. The browser loads Puter when a tester opens sign-in or returns with a connected account. Puter handles authentication and routes the problem and labeled board images to OpenAI on submission. GPT-6.1 Terra reads handwriting. A suspected error in the written steps can trigger a second reading using the same provider. Reviews and rechecks use the tester’s Puter AI allowance. [Puter usage](https://docs.puter.com/user-pays-model/) · [Account age requirements](https://puter.com/terms)
 
-Each tab keeps its current board, marked copy, and feedback in session storage. Private account sync retains aggregate counts, placement, daily skill timing buckets, and recent review feedback. Enrollment shares a bounded summary with the instructor. Raw board images and answer fields stay out of the learning record. A failed review or unreadable answer leaves the score unchanged. Legacy totals and placement carry forward. Historical timings start with the first timed response.
+Each tab keeps its unfinished desk in session storage. Checked worksheets are saved in account-scoped IndexedDB and synced to private Puter storage, alongside progress and timing records. When the student shares worksheet history, their instructor receives read-only access to the submitted boards, answers, feedback and discussions. A failed review or unreadable answer leaves the score unchanged. Legacy totals and placement carry forward.
 
 ## Run locally
 

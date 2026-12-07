@@ -1,5 +1,7 @@
 import { InkBoard } from './board.js';
-import { levelLabel, MAX_LEVEL } from './curriculum.js';
+import { gradeSkills, levelLabel, MAX_LEVEL } from './curriculum.js';
+import { HistoryStore } from './history-store.js';
+import { Progress } from './progress.js';
 import { askAboutStep, transcribeQuestion } from './discussion.js';
 import { createDiscussion, markDiscussionTarget } from './discussion-view.js';
 import { isReviewPng, cropReviewPng } from './ink-regions.js';
@@ -12,21 +14,13 @@ const plain = (value, max) => (typeof value === 'string' ? value.trim().slice(0,
 let sheet = null;
 let loadNumber = 0;
 let marks;
+let account = null;
+let savedAttempt = null;
 
-function parseWorksheet(raw) {
-  const { problem, review, workImage } = raw ?? {};
-  if (
-    raw?.version !== 1 ||
-    !plain(problem?.prompt, 2400) ||
-    !Number.isInteger(problem.grade) ||
-    problem.grade < 1 ||
-    problem.grade > MAX_LEVEL ||
-    typeof review?.correct !== 'boolean' ||
-    !isReviewPng(workImage)
-  )
-    throw new Error(fileError);
+function validateReviewImage(source) {
+  if (!isReviewPng(source)) throw new Error(fileError);
   // Inspect PNG dimensions before handing compressed pixels to the decoder.
-  const header = atob(workImage.slice('data:image/png;base64,'.length).slice(0, 32));
+  const header = atob(source.slice('data:image/png;base64,'.length).slice(0, 32));
   const bytes = Uint8Array.from(header, (ch) => ch.charCodeAt(0));
   if (
     header.length < 24 ||
@@ -39,6 +33,20 @@ function parseWorksheet(raw) {
     h = dims.getUint32(20);
   if (!w || !h || w > 1600 || h > 1600)
     throw new Error('Use a worksheet image up to 1,600 pixels on each side.');
+}
+function parseWorksheet(raw) {
+  const { problem, review, workImage } = raw ?? {};
+  if (
+    raw?.version !== 1 ||
+    !plain(problem?.prompt, 2400) ||
+    !Number.isInteger(problem.grade) ||
+    problem.grade < 1 ||
+    problem.grade > MAX_LEVEL ||
+    typeof review?.correct !== 'boolean'
+  )
+    throw new Error(fileError);
+  validateReviewImage(workImage);
+  if (raw.answerImage) validateReviewImage(raw.answerImage);
   const annotations = [];
   const discussions = {};
   for (const entry of Array.isArray(review.annotations) ? review.annotations.slice(0, 3) : []) {
@@ -64,6 +72,15 @@ function parseWorksheet(raw) {
       prompt: plain(problem.prompt, 2400),
       expression: plain(problem.expression, 1000),
       skillLabel: plain(problem.skillLabel, 140),
+      skill: gradeSkills(problem.grade).find((s) => s.label === problem.skillLabel)?.id,
+      answer:
+        typeof problem.answer === 'number' && Number.isFinite(problem.answer)
+          ? String(problem.answer)
+          : plain(problem.answer, 250),
+      unit: plain(problem.unit, 30),
+      variable: plain(problem.variable, 15),
+      answerType: plain(problem.answerType, 30),
+      hint: plain(problem.hint, 550),
       steps: Array.isArray(problem.steps)
         ? problem.steps
             .slice(0, 20)
@@ -79,6 +96,7 @@ function parseWorksheet(raw) {
       annotations,
     },
     workImage,
+    answerImage: isReviewPng(raw.answerImage) ? raw.answerImage : null,
     discussions,
   };
 }
@@ -96,8 +114,13 @@ const discussion = createDiscussion({
   },
   ask: askAboutStep,
   transcribe: transcribeQuestion,
-  // An opened private file and this tab's follow-up questions live in memory.
-  persist() {},
+  persist() {
+    if (savedAttempt)
+      void savedAttempt.store.saveDiscussions(savedAttempt.id, sheet.discussions).catch(() => {
+        $('restore-status').textContent =
+          'Your reply is here. Reconnect and restore the worksheet again to save it.';
+      });
+  },
 });
 
 const board = new InkBoard($('work-canvas'), {
@@ -136,6 +159,10 @@ $('review-file').addEventListener('change', async (event) => {
     if (token !== loadNumber) return;
     discussion.reset();
     sheet = next;
+    savedAttempt?.store.close();
+    savedAttempt = null;
+    $('restore-status').textContent = '';
+    $('restore-history').hidden = !account;
     $('skill').textContent = [levelLabel(sheet.problem.grade), sheet.problem.skillLabel]
       .filter(Boolean)
       .join(' · ');
@@ -164,6 +191,8 @@ async function connectAccount(interactive = false) {
   try {
     const profile =
       interactive && globalThis.puter?.auth ? await signIn() : await loadSdk().then(existingUser);
+    account = profile;
+    $('restore-history').hidden = !sheet || !account;
     $('account-name').textContent = profile?.name || '';
     button.hidden = !!profile;
     button.textContent = 'Sign in';
@@ -176,6 +205,68 @@ async function connectAccount(interactive = false) {
     button.disabled = false;
   }
 }
+$('restore-history').onclick = async () => {
+  const source = sheet,
+    user = account;
+  if (!source || !user) return;
+  const button = $('restore-history'),
+    status = $('restore-status');
+  button.disabled = true;
+  status.textContent = 'Finding the original result…';
+  const store = new HistoryStore(user);
+  try {
+    const ledger = new Progress(user);
+    await ledger.sync(() => {});
+    const entries = ledger.historicalReviews();
+    for (const row of await store.list()) {
+      if (!entries.some((entry) => entry.id === row.id)) entries.push(row);
+    }
+    const candidates = entries.filter(
+      (e) =>
+        e.grade === source.problem.grade &&
+        e.mode === source.mode &&
+        e.correct === source.review.correct &&
+        e.skillLabel === source.problem.skillLabel
+    );
+    const sameFeedback = candidates.filter(
+      (e) =>
+        (e.feedback && e.feedback === source.review.feedback) ||
+        (e.nextStep && e.nextStep === source.review.nextStep)
+    );
+    const match =
+      candidates.find((e) => e.id === source.problem.id) ||
+      (sameFeedback.length === 1 ? sameFeedback[0] : null);
+    if (!match)
+      throw new Error(
+        'A matching original result could not be identified in this account. You can still discuss the worksheet here.'
+      );
+    if (source !== sheet || user !== account) return;
+    const existing = await store.get(match.id);
+    if (existing && existing.sheet.problem.prompt !== source.problem.prompt)
+      throw new Error(
+        'The recorded problem has a different question. Choose its original worksheet file.'
+      );
+    await store.save(
+      {
+        ...source,
+        reviewImage: source.workImage,
+        answerMode: 'draw',
+        problem: { ...source.problem, id: match.id, skill: match.skill },
+      },
+      match
+    );
+    if (source !== sheet || user !== account) return;
+    savedAttempt = { store, id: match.id };
+    status.textContent =
+      'Restored to your problem history with the original result and discussion.';
+    button.hidden = true;
+  } catch (error) {
+    if (source === sheet) status.textContent = error.message || 'Reconnect and try again.';
+  } finally {
+    if (savedAttempt?.store !== store) store.close();
+    button.disabled = false;
+  }
+};
 $('sign-in').onclick = () => connectAccount(true);
 fillIcons();
 void connectAccount();

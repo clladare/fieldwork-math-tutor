@@ -19,6 +19,8 @@ import { renderTrends } from './trends.js';
 import { createRosterController } from './roster-view.js';
 import { askAboutStep, transcribeQuestion } from './discussion.js';
 import { createDiscussion, markDiscussionTarget } from './discussion-view.js';
+import { HistoryStore } from './history-store.js';
+import { createHistoryView } from './history-view.js';
 
 const welcome = {
   label: 'Getting started',
@@ -39,7 +41,14 @@ let busy = false,
 let note = welcome,
   lastFocus = null;
 const profileId = () => user?.id ?? 'guest';
-const draftKey = () => 'desk:' + profileId();
+const normalDraftKey = () => 'desk:' + profileId();
+const practiceDraftKey = () => 'history-practice:' + profileId();
+let historyPractice = false;
+const draftKey = () => (historyPractice ? practiceDraftKey() : normalDraftKey());
+const historyView = createHistoryView();
+let archive = null;
+let historyWrites = Promise.resolve();
+let historyReady = Promise.resolve();
 const maxGrade = () => practiceCeiling(ledger.summary().placement);
 function suggestedPracticeLevel(placement) {
   return placement ? practiceCeiling(placement) : 3;
@@ -69,7 +78,10 @@ const discussion = createDiscussion({
   getSheet: () => (user && current?.review ? current : null),
   getWork: discussionWork,
   getLineTargets: () => whiteboardMarks?.lines() ?? [],
-  persist: capture,
+  persist: () => {
+    capture();
+    if (current?.historyId) void persistDiscussion(current.historyId, current.discussions);
+  },
   ask: askAboutStep,
   transcribe: transcribeQuestion,
 });
@@ -105,6 +117,8 @@ async function discussionWork(target) {
 const roster = createRosterController({
   getUser: () => user,
   getSummary: () => ledger.summary(),
+  getHistory: () => archive,
+  onOpenHistory: ({ source, studentName }) => openHistory(source, studentName),
   requestSignIn: () => openAccount(),
   onRole: (owner) => {
     $('admin-nav').hidden = !owner;
@@ -130,14 +144,15 @@ const validDraft = (d) =>
   d.problem.grade >= 1 &&
   d.problem.grade <= MAX_LEVEL;
 
-function newDesk(grade, quiz = null, sequence = 0, previous = null) {
+function newDesk(grade, quiz = null, sequence = 0, previous = null, skillOverride) {
   grade = bound(quiz?.grade ?? grade);
   const options = quiz
     ? { skill: quiz.skill, sequence: quiz.count, difficulty: quiz.probe ? 'support' : 'standard' }
     : {
         sequence,
         skill:
-          preferences.skills?.[grade] || (grade === 3 && sequence === 0 ? 'products' : undefined),
+          skillOverride ??
+          (preferences.skills?.[grade] || (grade === 3 && sequence === 0 ? 'products' : undefined)),
       };
   let problem = makeProblem(grade, options);
   for (
@@ -149,9 +164,12 @@ function newDesk(grade, quiz = null, sequence = 0, previous = null) {
     i++
   )
     problem = makeProblem(grade, options);
+  return freshDesk(problem, quiz, sequence);
+}
+function freshDesk(problem, quiz = null, sequence = 0) {
   return {
     mode: quiz ? 'quiz' : 'practice',
-    grade,
+    grade: problem.grade,
     quiz,
     sequence,
     problem,
@@ -165,17 +183,133 @@ function newDesk(grade, quiz = null, sequence = 0, previous = null) {
   };
 }
 function capture() {
-  if (!user || !current || restoring) return;
+  if (!user || !current || restoring) return false;
   current.work = workBoard.serialize();
   current.workView = workBoard.getView();
   current.answer = answerBoard.serialize();
   current.typed = $('typed').value;
   current.note = note;
   current.timing = timer.snapshot();
-  if (!write(draftKey(), current, true) && current.reviewFrame && current.reviewImage) {
+  if (write(draftKey(), current, true)) return true;
+  if (current.reviewFrame && current.reviewImage) {
     // A large sheet can regenerate its submitted image from the saved vectors and frame.
-    write(draftKey(), { ...current, reviewImage: null }, true);
+    return write(draftKey(), { ...current, reviewImage: null }, true);
   }
+  return false;
+}
+function queueHistory(action, id) {
+  const store = archive;
+  if (!store) return Promise.resolve(false);
+  const operation = historyWrites.then(async () => {
+    if (archive !== store) return false;
+    await action(store);
+    if (archive === store) void roster.publishHistory(id);
+    return true;
+  });
+  historyWrites = operation.catch(() => {
+    if (archive === store)
+      toast('Problem history could not save this change. Keep this tab open and reconnect.');
+  });
+  return operation;
+}
+function persistDiscussion(id, discussions) {
+  const snapshot = structuredClone(discussions || {});
+  return queueHistory((store) => store.saveDiscussions(id, snapshot), id);
+}
+function saveReviewedDesk(sheet) {
+  const copy = structuredClone(sheet);
+  return queueHistory(
+    (store) =>
+      store.save(copy, {
+        id: copy.historyId,
+        at: copy.historyAt,
+        elapsedMs: copy.historyElapsedMs ?? null,
+      }),
+    copy.historyId
+  );
+}
+function restoreHistory(draft) {
+  const recent = ledger.historicalReviews();
+  if (recent.length) void queueHistory((store) => store.retainSummaries(recent));
+  if (!validDraft(draft) || typeof draft.review?.correct !== 'boolean') return;
+  const recorded = recent.find((entry) => entry.id === draft.problem.id);
+  if (!draft.historyId) {
+    const matchesFirst = !recorded || recorded.correct === draft.review.correct;
+    draft.historyId = matchesFirst ? draft.problem.id : crypto.randomUUID();
+    draft.historyAt = matchesFirst && recorded ? recorded.at : Date.now();
+    draft.historyElapsedMs = matchesFirst ? (recorded?.elapsedMs ?? null) : null;
+    if (draft === current) capture();
+  }
+  void saveReviewedDesk(draft);
+}
+function openHistory(source = null, studentName = '') {
+  const store = source || archive;
+  if (!store || !user || busy) return;
+  const own = !source;
+  historyView.open({
+    studentName,
+    readOnly: !own,
+    onClose: () => {
+      if (location.hash === '#history')
+        history.replaceState(history.state, '', location.pathname + location.search);
+    },
+    list: async () => {
+      if (own) {
+        await historyReady;
+        await historyWrites;
+      }
+      const rows = await store.list();
+      if (!own) return rows;
+      const merged = new Map(
+        ledger.historicalReviews().map((e) => [e.id, { ...e, hasWorksheet: false }])
+      );
+      for (const row of rows) merged.set(row.id, row);
+      return Array.from(merged.values()).sort((a, b) => b.at - a.at);
+    },
+    get: (id) => store.get(id),
+    getDiscussions: (id) => store.getDiscussions(id),
+    saveDiscussions: own
+      ? async (id, threads) => {
+          await persistDiscussion(id, threads);
+          if (archive === store && current?.historyId === id) {
+            current.discussions = { ...current.discussions, ...structuredClone(threads) };
+            capture();
+          }
+        }
+      : undefined,
+    practice: own ? practiceFromHistory : undefined,
+  });
+}
+function practiceFromHistory(problem, entry) {
+  if (busy || !user) return false;
+  const skill = gradeSkills(entry.grade).find((s) => s.id === entry.skill);
+  if (!problem && !skill) return false;
+  if (!capture()) {
+    toast('Your current worksheet could not be saved. Free some browser storage and try again.');
+    return false;
+  }
+  const item = problem
+    ? { ...structuredClone(problem), id: crypto.randomUUID() }
+    : makeProblem(entry.grade, { skill: skill.id });
+  const desk = freshDesk(item);
+  desk.answerMode = current.answerMode;
+  desk.practiceSource = entry.id;
+  desk.historySkill = item.skill;
+  historyPractice = true;
+  if ($('dialog').open) $('dialog').close();
+  installDesk(desk);
+  scrollDesk();
+  return true;
+}
+function returnToSession() {
+  if (!historyPractice || busy) return;
+  historyPractice = false;
+  write(practiceDraftKey(), null, true);
+  const saved = read(normalDraftKey(), null, true);
+  installDesk(
+    validDraft(saved) ? saved : newDesk(suggestedPracticeLevel(ledger.summary().placement))
+  );
+  scrollDesk();
 }
 function changeNote(label, title, text, step = '') {
   note = { label, title, text, step };
@@ -286,10 +420,16 @@ function render() {
   const q = current.quiz,
     reviewed = !!current.review,
     frozen = busy || reviewed;
-  $('page-title').textContent = q ? 'Placement quiz' : 'Practice desk';
+  $('page-title').textContent = q
+    ? 'Placement quiz'
+    : historyPractice
+      ? 'Practice from history'
+      : 'Practice desk';
   $('practice-nav').classList.toggle('current', !q);
   $('quiz-nav').classList.toggle('current', !!q);
   $('grade').innerHTML = gradeOptions(q ? MAX_LEVEL : maxGrade(), current.grade);
+  if (!q && historyPractice && current.grade > maxGrade())
+    $('grade').add(new Option(levelLabel(current.grade), String(current.grade), true, true));
   $('grade').disabled = !!q || busy;
   document.querySelector('.level-control label').textContent = q
     ? 'Question level'
@@ -305,12 +445,15 @@ function render() {
     .querySelector('.problem-card')
     .classList.toggle('long-expression', (current.problem.expression ?? '').length > 30);
   $('practice-settings').hidden = !!q;
+  $('return-session').hidden = !historyPractice;
+  $('return-session').disabled = busy;
+  $('history-nav').disabled = busy;
   $('practice-skill').innerHTML =
     '<option value="">Mixed skills</option>' +
     gradeSkills(current.grade)
       .map((s) => '<option value="' + esc(s.id) + '">' + esc(s.label) + '</option>')
       .join('');
-  $('practice-skill').value = preferences.skills?.[current.grade] ?? '';
+  $('practice-skill').value = current.historySkill ?? preferences.skills?.[current.grade] ?? '';
   $('practice-skill').disabled = $('toggle-timed').disabled = busy;
   $('toggle-timed').setAttribute('aria-pressed', String(timer.enabled));
   $('toggle-timed').querySelector('span').textContent = timer.enabled
@@ -417,8 +560,15 @@ async function introduce() {
   }
 }
 function startPractice(grade, sequence = 0) {
-  const old = current,
-    next = newDesk(bound(grade, maxGrade()), null, sequence, old?.problem);
+  const old = current;
+  const sameHistoryLevel = historyPractice && grade === old?.grade;
+  const allowed = sameHistoryLevel ? Math.max(maxGrade(), grade) : maxGrade();
+  const skill = sameHistoryLevel ? old.historySkill : undefined;
+  const next = newDesk(bound(grade, allowed), null, sequence, old?.problem, skill);
+  if (historyPractice) {
+    next.historySkill = skill ?? preferences.skills?.[next.grade] ?? '';
+    next.practiceSource = old.practiceSource;
+  }
   next.answerMode = old?.answerMode ?? 'draw';
   installDesk(next, true);
   scrollDesk();
@@ -449,13 +599,17 @@ function submitFeedback(result) {
     return;
   }
   if (current.quiz) current.quiz = advanceQuiz(current.quiz, current.problem, correct);
+  current.historyId ??= current.firstGraded ? crypto.randomUUID() : current.problem.id;
+  current.historyAt = Date.now();
+  current.historyElapsedMs = null;
   if (!current.firstGraded) {
+    current.historyElapsedMs = timer.freeze();
     ledger.submit(
       current.problem,
       correct,
       current.quiz?.done ? quizPlacement(current.quiz) : null,
       {
-        elapsedMs: timer.freeze(),
+        elapsedMs: current.historyElapsedMs,
         mode: current.mode,
         feedback,
         nextStep,
@@ -469,6 +623,7 @@ function submitFeedback(result) {
   displayReview(result);
   render();
   capture();
+  void saveReviewedDesk(current);
   if (current.quiz?.done) placementResult();
   else if (result.annotations?.length) showMarks();
   else showFeedback();
@@ -522,6 +677,7 @@ async function checkWork() {
     });
     current.reviewImage = result.correct !== null ? workImage : null;
     current.reviewFrame = result.correct !== null ? frame : null;
+    current.answerImage = result.correct !== null && drawing ? answerBoard.toDataURL() : null;
     busy = false;
     submitFeedback(result);
   } catch (error) {
@@ -660,8 +816,14 @@ function progressDialog() {
 function useProfile(profile) {
   if (expanded) expandBoard();
   capture();
+  historyView.close();
   discussion.reset();
   ledger.active = false;
+  archive?.close();
+  historyWrites = Promise.resolve();
+  historyReady = Promise.resolve();
+  archive = profile ? new HistoryStore(profile) : null;
+  historyPractice = false;
   user = profile;
   ledger = new Progress(profile);
   preferences = profile
@@ -688,40 +850,50 @@ function useProfile(profile) {
     void roster.onLogin(null);
     return;
   }
-  const draft = read(draftKey(), null, true);
+  const priorDesk = read(normalDraftKey(), null, true);
+  const priorPractice = read(practiceDraftKey(), null, true);
+  historyPractice = validDraft(priorPractice) && priorPractice.mode === 'practice';
+  const draft = historyPractice ? priorPractice : priorDesk;
   const newProfileDesk = !validDraft(draft);
   const d = validDraft(draft) ? draft : newDesk(suggestedPracticeLevel(ledger.summary().placement));
   installDesk(d, !!profile && !validDraft(draft));
   void roster.onLogin(profile);
-  if (profile)
-    void ledger.sync(() => {
-      if (validDraft(draft)) ledger.recoverLastReview(draft);
-      const placement = ledger.summary().placement;
-      const allowedLevel = practiceCeiling(placement);
-      const untouched =
-        newProfileDesk &&
-        current === d &&
-        !current.review &&
-        !busy &&
-        !workBoard.hasInk() &&
-        !answerBoard.hasInk() &&
-        !$('typed').value.trim();
-      if (
-        current.mode === 'practice' &&
-        placement &&
-        (current.grade > allowedLevel || (untouched && current.grade !== allowedLevel))
-      )
-        startPractice(allowedLevel);
-      else render();
-      void roster.publish();
-    });
+  const store = archive;
+  void store.sync().catch(() => {});
+  historyReady = ledger.sync(() => {
+    if (store !== archive) return;
+    if (validDraft(draft)) ledger.recoverLastReview(draft);
+    restoreHistory(draft);
+    if (historyPractice && priorDesk !== draft && validDraft(priorDesk) && priorDesk.review)
+      restoreHistory(priorDesk);
+    const placement = ledger.summary().placement;
+    const allowedLevel = practiceCeiling(placement);
+    const untouched =
+      newProfileDesk &&
+      current === d &&
+      !current.review &&
+      !busy &&
+      !workBoard.hasInk() &&
+      !answerBoard.hasInk() &&
+      !$('typed').value.trim();
+    if (
+      current.mode === 'practice' &&
+      !historyPractice &&
+      placement &&
+      (current.grade > allowedLevel || (untouched && current.grade !== allowedLevel))
+    )
+      startPractice(allowedLevel);
+    else render();
+    void roster.publish();
+  });
+  if (location.hash === '#history') openHistory();
 }
 function openAccount() {
   if (user) {
     showDialog(
       'Student account',
       user.name,
-      '<p>Your OpenAI tutor is connected through Puter. Your learning record and timed history sync across devices. Your current drawing stays in this tab.</p><p><a href="./account.html" target="_blank" rel="noopener">View account identity</a></p><small>' +
+      '<p>Your checked worksheets, tutor discussions, and timing records sync to your Puter account. Your unfinished worksheet stays in this tab.</p><p><a href="./account.html" target="_blank" rel="noopener">View account identity</a></p><small>' +
         esc(ledger.syncState) +
         '</small><div class="dialog-actions">' +
         (roster.isEnrolled()
@@ -734,6 +906,8 @@ function openAccount() {
       $('sign-out').disabled = true;
       try {
         await ledger.pending;
+        await historyWrites;
+        await archive?.sync().catch(() => {});
         await signOut();
         write('connected', false);
         $('dialog').close();
@@ -750,7 +924,7 @@ function openAccount() {
   showDialog(
     'Student sign-in',
     'Connect your tutor',
-    '<p>Use your own Puter account to save your practice level, skills, and response times across devices.</p><p>Checking your work sends the problem and submitted boards to Puter and OpenAI. The tutor can reread the handwriting to verify a correction. Joining an instructor’s roster shares your learning summary and recent feedback with that instructor.</p><small>Puter is for ages 13 and up, subject to local age rules. Each reading uses your account’s AI allowance. <a href="https://docs.puter.com/user-pays-model/" target="_blank" rel="noreferrer">Usage details</a> · <a href="https://puter.com/terms" target="_blank" rel="noreferrer">Terms</a></small><p id="sign-message" role="status"></p><div class="dialog-actions"><button class="primary" id="sign-in" disabled>Connecting…</button></div>'
+    '<p>Your Puter account saves your checked worksheets, tutor discussions, practice level and response times across devices.</p><p>Checking your work sends the problem and submitted boards to Puter and OpenAI. You can also share your problem history with your instructor through their roster invitation.</p><small>Puter is for ages 13 and up, subject to local age rules. Each reading uses your account’s AI allowance. <a href="https://docs.puter.com/user-pays-model/" target="_blank" rel="noreferrer">Usage details</a> · <a href="https://puter.com/terms" target="_blank" rel="noreferrer">Terms</a></small><p id="sign-message" role="status"></p><div class="dialog-actions"><button class="primary" id="sign-in" disabled>Connecting…</button></div>'
   );
   const button = $('sign-in');
   function prepare() {
@@ -890,9 +1064,12 @@ $('typed').onkeydown = (e) => {
 $('review').onclick = checkWork;
 $('retry').onclick = () => {
   discussion.reset();
+  current.historyId = null;
+  current.discussions = {};
   current.review = null;
   current.reviewImage = null;
   current.reviewFrame = null;
+  current.answerImage = null;
   renderBoardReview(null);
   changeNote('Practice revision', 'Try that step again.', current.problem.hint);
   render();
@@ -935,8 +1112,14 @@ $('practice-nav').onclick = () => {
     () => startPractice(suggestedPracticeLevel(ledger.summary().placement))
   );
 };
-$('quiz-nav').onclick = startQuizDialog;
-$('quiz-tile').onclick = startQuizDialog;
+function openQuiz() {
+  if (historyPractice) returnToSession();
+  startQuizDialog();
+}
+$('quiz-nav').onclick = openQuiz;
+$('quiz-tile').onclick = openQuiz;
+$('return-session').onclick = returnToSession;
+$('history-nav').onclick = () => openHistory();
 $('progress-nav').onclick = progressDialog;
 $('admin-nav').onclick = () => roster.showAdmin();
 function showMarks() {
@@ -980,6 +1163,14 @@ $('mark-previous').onclick = async () => {
     if (ledger.updateReviewFeedback(sheet.problem.id, previous, current.review))
       void roster.publish();
     capture();
+    if (sheet.historyId) {
+      const revision = {
+        review: structuredClone(sheet.review),
+        reviewFrame: frame,
+        reviewImage: workImage,
+      };
+      void queueHistory((store) => store.updateReview(sheet.historyId, revision), sheet.historyId);
+    }
     if (review.annotations?.length) showMarks();
     else showFeedback();
   } catch (error) {
@@ -1014,7 +1205,8 @@ $('toggle-timed').onclick = () =>
 $('practice-skill').onchange = () => {
   const selection = $('practice-skill').value;
   changePracticeSettings(() => {
-    preferences.skills = { ...preferences.skills, [current.grade]: selection };
+    if (historyPractice) current.historySkill = selection;
+    else preferences.skills = { ...preferences.skills, [current.grade]: selection };
   });
 };
 $('account').onclick = () => openAccount();
@@ -1049,8 +1241,15 @@ document.addEventListener('keydown', (e) => {
   }
 });
 window.addEventListener('pagehide', capture);
+window.addEventListener('online', () => {
+  if (archive) void archive.sync().catch(() => {});
+});
 timerBinding = bindQuestionTimer(timer, { output: $('time-display'), onSave: capture });
 window.addEventListener('hashchange', () => {
+  if (location.hash === '#history') {
+    if (user) openHistory();
+    return;
+  }
   if (!roster.hasInvite()) return;
   if (user) roster.acceptInvite();
   else

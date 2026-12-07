@@ -55,7 +55,14 @@ function inRect(bounds, rect) {
   };
 }
 
-export function createWhiteboardMarks({ area, board, onAsk, onAskLine, onLinesChange }) {
+export function createWhiteboardMarks({
+  area,
+  board,
+  onAsk,
+  onAskLine,
+  onLinesChange,
+  viewOnly = () => false,
+}) {
   const layer = node('div', 'whiteboard-mark-layer');
   layer.hidden = true;
   const fallback = node('img', 'whiteboard-mark-snapshot');
@@ -317,7 +324,9 @@ export function createWhiteboardMarks({ area, board, onAsk, onAskLine, onLinesCh
     if (tray.hidden) return;
     const legend = node('div', 'whiteboard-mark-legend');
     if (lineTargets.length)
-      legend.append(node('span', 'work-line-legend', 'Ask about a written step'));
+      legend.append(
+        node('span', 'work-line-legend', viewOnly() ? 'Written steps' : 'Ask about a written step')
+      );
     if (notes.some((n) => n.bounds))
       legend.append(node('span', 'work-correction-legend', 'Tutor correction'));
     if (legend.childElementCount) tray.append(legend);
@@ -327,18 +336,18 @@ export function createWhiteboardMarks({ area, board, onAsk, onAskLine, onLinesCh
         i + 1,
         target.bounds,
         () => discuss(target.bounds, () => onAskLine?.(target)),
-        'Ask about handwritten step ' + (i + 1)
+        (viewOnly() ? 'View handwritten step ' : 'Ask about handwritten step ') + (i + 1)
       );
     for (const [i, note] of notes.entries()) {
       const act = () => askCorrection(note, i),
-        label = 'Ask about correction ' + (i + 1);
+        label = (viewOnly() ? 'View correction ' : 'Ask about correction ') + (i + 1);
       if (note.bounds && (frame || preview)) {
         addMark('correction', i + 1, note.bounds, act, label);
       } else {
         const chip = button('whiteboard-unlocated', label + ' · location unconfirmed', act);
         chip.dataset.unlocatedIndex = String(i);
         chip.append(
-          node('strong', '', 'Discuss correction ' + (i + 1)),
+          node('strong', '', (viewOnly() ? 'View correction ' : 'Discuss correction ') + (i + 1)),
           node('span', '', 'Location unconfirmed')
         );
         tray.append(chip);

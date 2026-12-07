@@ -93,3 +93,37 @@ test('voice sends only an audio clip for OpenAI transcription and returns editab
   await assert.rejects(transcribeQuestion(new Blob([], { type: 'audio/webm' })), /recording/);
   assert.equal(calls, 1);
 });
+
+test('a historical result discussion supplies only known feedback and requests missing steps', async (t) => {
+  t.after(() => {
+    delete globalThis.puter;
+  });
+  let messages;
+  globalThis.puter = {
+    auth: { isSignedIn: () => true },
+    ai: {
+      chat: async (request) => {
+        messages = request;
+        return { message: { content: 'What equation did you write before that step?' } };
+      },
+    },
+  };
+  await askAboutStep({
+    ...base,
+    summaryOnly: true,
+    mode: 'practice',
+    problem: { id: 'summary-id', grade: 9, skillLabel: 'Linear models' },
+    workImage: picture,
+    stepImage: picture,
+    workEvidence: { image: picture },
+  });
+  const data = JSON.parse(messages[1].content[0].text);
+  assert.equal(data.recordType, 'result summary');
+  assert.equal(data.previousReview.correct, false);
+  assert.equal(data.previousReview.feedback, base.review.feedback);
+  assert.equal(data.problem.question, undefined);
+  assert.equal(data.workedSolution, undefined);
+  assert.equal(messages[1].content.length, 1);
+  assert.match(messages[0].content, /Never invent the original problem/);
+  assert.match(messages[0].content, /practice discussion/);
+});

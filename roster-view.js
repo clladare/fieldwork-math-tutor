@@ -2,6 +2,7 @@ import { matchesOwner } from './owner.js';
 import { levelLabel, normalizePlacement, practiceCeiling } from './curriculum.js';
 import { $, escapeHtml as esc, showDialog, toast } from './ui.js';
 import { renderTrends } from './trends.js';
+import { instructorHistorySource, publishStudentHistory } from './roster-history.js';
 import {
   inviteFromHash,
   instructorFromHash,
@@ -11,6 +12,7 @@ import {
   listStudents,
   enrollmentFor,
   enroll,
+  enableHistorySharing,
   publishProjection,
   studentSnapshot,
   reportProjection,
@@ -78,13 +80,21 @@ function notesHtml(cache) {
   );
 }
 
-export function createRosterController({ getUser, getSummary, requestSignIn, onRole = () => {} }) {
+export function createRosterController({
+  getUser,
+  getSummary,
+  getHistory = () => null,
+  onOpenHistory,
+  requestSignIn,
+  onRole = () => {},
+}) {
   let account = null,
     verifiedOwner = false,
     enrolled = null,
     session = 0,
     page = 0;
   let publication = Promise.resolve();
+  let historyPublication = Promise.resolve();
   const validSession = (token, id) =>
     token === session && id === account && getUser()?.id === account;
   const currentView = (view, token, id) =>
@@ -112,6 +122,24 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
     // An offline upload can be retried on the next score, sync or sign-in.
     return publication.catch(() => false);
   }
+  function publishHistory(attemptId) {
+    const id = account,
+      token = session,
+      store = getHistory();
+    const active = () =>
+      validSession(token, id) && enrolled?.historyEnabled === true && getHistory() === store;
+    if (!id || !store || verifiedOwner || !active()) return Promise.resolve(false);
+    historyPublication = historyPublication
+      .catch(() => false)
+      .then(() => active() && publishStudentHistory(id, store, attemptId, active));
+    return historyPublication.catch(() => false);
+  }
+  globalThis.addEventListener?.('online', () => {
+    if (enrolled?.handle) {
+      void publish();
+      void publishHistory();
+    } else if (getUser()?.id && !verifiedOwner) void onLogin(getUser());
+  });
   async function onLogin(profile) {
     const token = ++session;
     page++;
@@ -136,7 +164,10 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
       if (!validSession(token, id)) return;
       enrolled = connection;
       if (hasInvite()) acceptInvite();
-      else if (enrolled?.handle) void publish();
+      else if (enrolled?.handle) {
+        void publish();
+        void publishHistory();
+      }
     } catch {
       if (token === session && hasInvite())
         showDialog(
@@ -166,9 +197,10 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
       );
       return;
     }
-    if (enrolled?.id === invite && enrolled?.handle) {
+    if (enrolled?.id === invite && enrolled?.handle && enrolled.historyEnabled === true) {
       removeInvite();
       void publish();
+      void publishHistory();
       toast('This account is already connected to the instructor.');
       return;
     }
@@ -176,10 +208,10 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
     showDialog(
       'Student invitation',
       'Connect to the instructor',
-      '<div class="enrollment-view"><p>Your instructor can read your placement, first-review results, tutor feedback and timed skill trends. Your writing boards and submitted answers stay outside this report.</p>' +
+      '<div class="enrollment-view"><p>Your instructor can browse your past and future problems, including your submitted work and answers, tutor feedback, and questions you ask about a step. They can also view your placement and timed practice trends.</p>' +
         '<p>Your instructor can use OpenAI to summarize the shared results. You can stop sharing from your account.</p>' +
         '<p id="enroll-status" role="status"></p><div class="dialog-actions"><button id="accept-invite" class="primary">' +
-        (signed ? 'Share progress with instructor' : 'Sign in to join') +
+        (signed ? 'Share progress and problem history' : 'Sign in to join') +
         '</button><button id="decline-invite" class="outline-btn">Not now</button></div></div>'
     );
     const token = session,
@@ -201,15 +233,16 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
       button.disabled = true;
       status.textContent = 'Connecting your account…';
       try {
-        const entry = await enroll(id, invite, instructor);
+        const entry = await enroll(id, invite, instructor, { shareHistory: true });
         if (!validSession(token, id)) return;
         enrolled = entry;
         const sent = await publish();
+        void publishHistory();
         removeInvite();
         if (currentView(view, token, id)) $('dialog').close();
         toast(
           sent
-            ? 'Connected. Your instructor can view your progress.'
+            ? 'Connected. Your problem history will sync with your instructor.'
             : 'Connected. Progress will sync when your account is online.'
         );
       } catch (error) {
@@ -304,7 +337,14 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
       const link = !own && data.status === 'Invited';
       const body =
         '<div class="roster-toolbar"><button id="roster-back" class="outline-btn">All students</button>' +
-        '<button id="roster-reload" class="outline-btn">Refresh progress</button></div>' +
+        '<button id="roster-reload" class="outline-btn">Refresh progress</button>' +
+        (onOpenHistory && (own || data.status === 'Connected')
+          ? '<button id="roster-history" class="outline-btn">Problem history</button>'
+          : '') +
+        '</div>' +
+        (!own && data.status === 'Connected' && !data.historyEnabled
+          ? '<p class="roster-status">Recent results are available. The student can share worksheets and step discussions from their account.</p>'
+          : '') +
         '<p class="roster-status">' +
         esc(data.status) +
         (data.at ? ' · Updated ' + esc(dateText(data.at)) : '') +
@@ -362,6 +402,15 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
       screen(data.student.name, body);
       $('roster-back').onclick = showAdmin;
       $('roster-reload').onclick = () => detail(studentId);
+      if ($('roster-history'))
+        $('roster-history').onclick = () => {
+          if (!currentView(view, token, id)) return;
+          onOpenHistory({
+            studentId,
+            studentName: data.student.name,
+            source: own ? null : instructorHistorySource(studentId, s?.recent),
+          });
+        };
       if (link) {
         const box = $('roster-invite-url');
         box.value = await inviteUrl(studentId, location.href, id);
@@ -418,13 +467,37 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
       'Instructor sharing',
       '<div class="enrollment-view"><p>' +
         (enrolled.handle
-          ? 'Stopping sharing ends access to your progress feed. Your instructor may retain notes already generated from earlier reviews.'
+          ? enrolled.historyEnabled
+            ? 'Your instructor can browse your saved worksheets, answers and step discussions. Stopping sharing ends their access to your shared history and progress.'
+            : 'Your instructor can read your progress summary. To let them open past and future worksheets, including your handwriting, submitted answers and step discussions, share your problem history below.'
           : 'This connection is incomplete. Reopen the invitation to finish, or stop sharing to release it.') +
         '</p>' +
-        '<p id="enroll-status" role="status"></p><div class="dialog-actions"><button id="roster-stop" class="primary">Stop sharing</button>' +
+        '<p id="enroll-status" role="status"></p><div class="dialog-actions">' +
+        (enrolled.handle && !enrolled.historyEnabled
+          ? '<button id="share-history" class="primary">Share problem history</button>'
+          : '') +
+        '<button id="roster-stop" class="outline-btn">Stop sharing</button>' +
         '<button id="roster-keep" class="outline-btn">Keep sharing</button></div></div>'
     );
     $('roster-keep').onclick = () => $('dialog').close();
+    if ($('share-history'))
+      $('share-history').onclick = async () => {
+        const button = $('share-history');
+        button.disabled = true;
+        try {
+          const connection = await enableHistorySharing(id);
+          if (!validSession(token, id)) return;
+          enrolled = connection;
+          void publish();
+          void publishHistory();
+          manageEnrollment();
+          toast('Problem history sharing enabled.');
+        } catch (error) {
+          if (!validSession(token, id)) return;
+          $('enroll-status').textContent = message(error, 'Problem history could not be shared.');
+          button.disabled = false;
+        }
+      };
     $('roster-stop').onclick = async () => {
       const button = $('roster-stop'),
         status = $('enroll-status');
@@ -444,6 +517,7 @@ export function createRosterController({ getUser, getSummary, requestSignIn, onR
   return {
     onLogin,
     publish,
+    publishHistory,
     showAdmin,
     acceptInvite,
     hasInvite,

@@ -121,7 +121,7 @@ export class Progress {
       const missing = Object.keys(this.records).filter(
         (id) =>
           (id === device || id.startsWith(device + '_d_')) &&
-          (!remote.has(id) || this.records[id].updated > remote.get(id)),
+          (!remote.has(id) || this.records[id].updated > remote.get(id))
       );
       if (missing.length) await this.upload(missing);
       else this.syncState = 'Synced to your account';
@@ -151,10 +151,21 @@ export class Progress {
     });
     return this.pending;
   }
+  historicalReviews() {
+    const recent = new Map();
+    for (const record of Object.values(this.records).filter(safeRecord)) {
+      for (const entry of Array.isArray(record.recent) ? record.recent : []) {
+        if (typeof entry?.id !== 'string' || !count(entry.at) || typeof entry.correct !== 'boolean')
+          continue;
+        if (!recent.has(entry.id) || entry.at < recent.get(entry.id).at)
+          recent.set(entry.id, entry);
+      }
+    }
+    return Array.from(recent.values()).sort((a, b) => b.at - a.at);
+  }
   summary() {
     const out = empty();
-    const buckets = new Map(),
-      recent = new Map();
+    const buckets = new Map();
     for (const record of Object.values(this.records).filter(dailyRecord)) {
       for (const row of record.rows.filter(validRow)) {
         const key = JSON.stringify([record.day, row.subject, row.grade, row.skill]);
@@ -171,12 +182,6 @@ export class Progress {
         if (placement) out.placement = { ...record.placement, ...placement };
       }
       if (record.last?.at > (out.last?.at ?? 0)) out.last = record.last;
-      for (const entry of Array.isArray(record.recent) ? record.recent : []) {
-        if (typeof entry?.id !== 'string' || !count(entry.at) || typeof entry.correct !== 'boolean')
-          continue;
-        if (!recent.has(entry.id) || entry.at < recent.get(entry.id).at)
-          recent.set(entry.id, entry);
-      }
       for (const [label, tally] of Object.entries(record.skills)) {
         const n = out.skills[label] ?? { reviewed: 0, correct: 0 };
         if (Number.isSafeInteger(tally?.reviewed) && Number.isSafeInteger(tally?.correct)) {
@@ -187,9 +192,7 @@ export class Progress {
         }
       }
     }
-    out.recent = Array.from(recent.values())
-      .sort((a, b) => b.at - a.at)
-      .slice(0, maxRecent);
+    out.recent = this.historicalReviews().slice(0, maxRecent);
     return out;
   }
   // Recover a previous-version tab's feedback only if the stored first score
@@ -279,7 +282,7 @@ export class Progress {
         ? Math.round(details.elapsedMs)
         : null;
     let row = dayData.rows.find(
-      (r) => r.grade === grade && r.subject === subject && r.skill === skill,
+      (r) => r.grade === grade && r.subject === subject && r.skill === skill
     );
     if (!row) {
       row = { subject, grade, skill, skillLabel: label, ...blankMeasures() };

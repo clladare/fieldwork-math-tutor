@@ -168,12 +168,14 @@ export async function listStudents() {
 export async function enrollmentFor(userId) {
   await verifiedAccount(userId);
   const entry = await client().kv.get(enrollmentKey);
-  return isUuid(entry?.owner) && isUuid(entry.id) && (await matchesOwner(entry.owner))
-    ? entry
-    : null;
+  if (!isUuid(entry?.owner) || !isUuid(entry.id) || !(await matchesOwner(entry.owner))) return null;
+  if (!entry.handle || entry.historyEnabled === true) return entry;
+  await verifiedAccount(userId);
+  const consent = await client().kv.get(enrollmentKey + ':history:' + entry.id);
+  return consent?.handle === entry.handle ? { ...entry, historyEnabled: true } : entry;
 }
 
-export async function enroll(userId, id, instructor) {
+export async function enroll(userId, id, instructor, { shareHistory = false } = {}) {
   requireId(id);
   if (!isUuid(instructor) || !(await matchesOwner(instructor)))
     throw new Error('This invitation does not match the verified instructor.');
@@ -183,7 +185,7 @@ export async function enroll(userId, id, instructor) {
   const existing = await enrollmentFor(userId);
   if (existing && existing.id !== id)
     throw new Error('This account already has a different student invitation.');
-  if (existing?.handle) return existing;
+  if (existing?.handle) return shareHistory ? enableHistorySharing(userId) : existing;
   if (await client().kv.get(enrollmentKey + ':stopped:' + id))
     throw new Error('Ask your instructor for a new invitation after stopping this share.');
   const prefix = sharePrefix(id);
@@ -207,10 +209,26 @@ export async function enroll(userId, id, instructor) {
   });
   if (!grant?.handle || grant.access !== 'read')
     throw new Error('Puter could not create the read-only share.');
-  const entry = { ...pending, handle: grant.handle };
+  const entry = { ...pending, handle: grant.handle, historyEnabled: shareHistory };
   await verifiedAccount(userId);
   await client().kv.set(enrollmentKey, entry, privateEntry);
   return entry;
+}
+
+// Older enrollments explicitly limited the grant to summary data. Upgrade
+// only after the student selects the worksheet-sharing control.
+export async function enableHistorySharing(userId) {
+  const entry = await enrollmentFor(userId);
+  if (!entry?.handle) throw new Error('Connect to your instructor first.');
+  if (entry.historyEnabled === true) return entry;
+  await verifiedAccount(userId);
+  // This scoped flag cannot recreate a concurrently removed enrollment.
+  await client().kv.set(
+    enrollmentKey + ':history:' + entry.id,
+    { handle: entry.handle },
+    privateEntry
+  );
+  return { ...entry, historyEnabled: true };
 }
 
 let ephemeralPublisher;
@@ -235,6 +253,7 @@ export async function publishProjection(userId, summary) {
     v: 1,
     invite: entry.id,
     publishedAt: Date.now(),
+    historyEnabled: entry.historyEnabled === true,
     summary: reportProjection(summary),
   };
   const key = sharePrefix(entry.id) + 'snapshot:' + publisherId(entry.id);
@@ -300,9 +319,26 @@ export async function studentSnapshot(id) {
   return {
     student,
     status: 'Connected',
+    historyEnabled: snapshots[0]?.historyEnabled === true,
     summary: snapshots.length ? reportProjection(snapshots[0].summary) : null,
     at: snapshots[0]?.publishedAt,
   };
+}
+
+// The private roster lookup and pinned share prevent caller-supplied handles
+// or invitations from selecting another account's worksheets.
+export async function instructorHistoryGrant(id) {
+  requireId(id);
+  if ((await ownerRead(studentKey(id)))?.id !== id)
+    throw new Error('This student is not in your roster.');
+  const handle = await findShare(id);
+  if (!handle) throw new Error('This student has not connected yet.');
+  const puter = await ownerClient();
+  const token = puter.authToken;
+  const meta = await puter.kv.get('meta', { handle });
+  if (meta?.invite !== id || meta.v !== 1 || puter.authToken !== token)
+    throw new Error('This student’s share is unavailable.');
+  return { handle, puter, token };
 }
 export async function readNotes(id) {
   if (id !== 'self') requireId(id);
